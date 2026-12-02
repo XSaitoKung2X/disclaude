@@ -8,7 +8,7 @@ Shows what Claude Code is doing as Discord Rich Presence.
 
 [![CI](https://github.com/XSaitoKung2X/disclaude/actions/workflows/ci.yml/badge.svg)](https://github.com/XSaitoKung2X/disclaude/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![AI:W](https://0rwx.com/static/AI-W-light.svg)](https://0rwx.com)
+<a href="https://0rwx.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://0rwx.com/static/AI-W-dark.svg"><img src="https://0rwx.com/static/AI-W-light.svg" alt="AI:W" height="20"></picture></a>
 
 - **Live activity:** thinking, reading, writing code, running commands, researching, directing agents, using MCP tools, compacting, waiting for approval, waiting for your reply, idle.
 - **Metrics:** number of sessions, tokens used today (input, output, cache write, cache read), model, and optionally your plan limits.
@@ -82,7 +82,7 @@ More: [states and timing](docs/configuration.md#states), [privacy](docs/privacy.
 
 ## Built with AI
 
-[![AI:W](https://0rwx.com/static/AI-W-light.svg)](https://0rwx.com)
+<a href="https://0rwx.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://0rwx.com/static/AI-W-dark.svg"><img src="https://0rwx.com/static/AI-W-light.svg" alt="AI:W" height="48"></picture></a>
 
 The code in this repository is written with AI. A human reads and checks it.
 
