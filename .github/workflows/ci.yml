@@ -1,0 +1,185 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci
+      - run: npm --prefix web run lint
+      - run: npm --prefix web run typecheck
+      - run: npm --prefix web test
+      - run: npm --prefix web run build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+
+  rust:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - name: install.ps1 rejects a wrong checksum
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/test-install.ps1
+
+  autostart:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --release
+      - name: autostart (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: ./packaging/ci/autostart-check.sh "$PWD/target/release/disclaude"
+      - name: autostart (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/ci/autostart-check.ps1 -BinDir target/release
+
+  perf:
+    needs: web
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --release --test perf -- --ignored --test-threads=1 --nocapture
+
+  packages:
+    needs: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+        with:
+          tool: cross,cargo-deb,cargo-generate-rpm
+      - name: build
+        run: |
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            cross build --release --target "$target" --bin disclaude
+            cargo deb --no-build --no-strip --target "$target"
+            cargo generate-rpm --target "$target"
+            ./packaging/ci/archive.sh "$target" "target/$target/release" dist
+          done
+          cp target/*/debian/*.deb target/*/generate-rpm/*.rpm dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+          ls -l dist
+      - name: lint
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lintian rpmlint
+          lintian --fail-on error --suppress-tags statically-linked-binary,no-manual-page,no-changelog dist/*.deb
+          rpmlint --config packaging/rpmlint.toml dist/*.rpm
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages
+          path: dist
+
+  package-install:
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "debian:12", "fedora:latest"]
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: packages
+          path: dist
+      - name: install
+        run: |
+          if command -v apt-get >/dev/null; then
+            apt-get update
+            apt-get install -y ./dist/disclaude_*_amd64.deb
+          else
+            dnf install -y ./dist/disclaude-*.x86_64.rpm
+          fi
+          disclaude --version
+          test -f /usr/lib/systemd/user/disclaude.service
+
+  aur:
+    needs: packages
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: packages
+          path: dist
+      - name: makepkg as a build user from local sources
+        run: |
+          pacman -Syu --noconfirm --needed base-devel
+          useradd -m builder
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          ./packaging/aur/render.sh "$version" dist/SHA256SUMS /home/builder/pkg "file://$PWD/dist"
+          chown -R builder /home/builder/pkg
+          su builder -c 'cd ~/pkg && makepkg --noconfirm && makepkg --printsrcinfo | grep -v "^#" | diff - .SRCINFO'
+          pacman -U --noconfirm /home/builder/pkg/disclaude-bin-*.pkg.tar.zst
+          disclaude --version
+          test -f /usr/lib/systemd/user/disclaude.service

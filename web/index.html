@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>disclaude</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#overview"><span class="brand-mark" id="brand-mark"></span>disclaude</a>
+      <nav>
+        <a href="#overview" data-tab="overview">Overview</a>
+        <a href="#settings" data-tab="settings">Settings</a>
+      </nav>
+      <span class="version" id="version"></span>
+    </header>
+    <main>
+      <div id="banner" class="banner" hidden></div>
+      <section id="overview" class="view"></section>
+      <section id="settings" class="view" hidden></section>
+    </main>
+  </body>
+</html>

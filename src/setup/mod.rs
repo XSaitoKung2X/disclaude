@@ -1,0 +1,272 @@
+pub mod autostart;
+pub mod claude_plugin;
+pub mod settings;
+pub mod statusline;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use clap::Args;
+
+use crate::cli::hook::spawn_detached_daemon;
+use crate::cli::status;
+use crate::core::config::Config;
+use crate::core::http_client;
+use crate::core::paths::{Paths, default_claude_config_dir};
+use crate::daemon::instance::{self, DaemonInfo, read_token};
+
+pub const LOCAL_MARKETPLACE_HINT: &str = "If the GitHub repository is not reachable (for example before it is public), install from a checkout: `disclaude setup --marketplace <root of the disclaude checkout>`.";
+
+#[derive(Args, Debug, Default)]
+pub struct SetupArgs {
+    /// Also show disclaude in the Claude Code statusline to read plan limits and context usage
+    #[arg(long)]
+    pub statusline: bool,
+    /// Do not start the daemon automatically at login
+    #[arg(long)]
+    pub no_autostart: bool,
+    /// Do not install the Claude Code plugin with the claude CLI
+    #[arg(long)]
+    pub no_plugin: bool,
+    /// Plugin marketplace source: GitHub owner/repo, git URL or local path
+    #[arg(long, default_value = claude_plugin::DEFAULT_SOURCE)]
+    pub marketplace: String,
+}
+
+#[derive(Args, Debug, Default)]
+pub struct UninstallArgs {
+    /// Keep the Claude Code plugin installed
+    #[arg(long)]
+    pub keep_plugin: bool,
+}
+
+fn say(text: impl AsRef<str>) {
+    println!("  {}", text.as_ref());
+}
+
+fn warn(text: impl AsRef<str>) {
+    println!("  warning: {}", text.as_ref());
+}
+
+pub fn current_exe() -> Result<PathBuf> {
+    let exe = std::env::current_exe().context("cannot determine the path of this binary")?;
+    Ok(exe.canonicalize().unwrap_or(exe))
+}
+
+pub fn setup(paths: &Paths, args: &SetupArgs) -> Result<()> {
+    let exe = current_exe()?;
+    let claude_dir =
+        default_claude_config_dir().context("cannot determine the Claude Code config directory")?;
+    println!("Setting up disclaude {}", crate::VERSION);
+
+    let config_path = paths.config_file();
+    let mut config = Config::load(&config_path).context("fix config.json first")?;
+    if config.claude.config_dir.as_deref() != Some(claude_dir.as_path()) {
+        config.claude.config_dir = Some(claude_dir.clone());
+        config.save(&config_path)?;
+        say(format!("Claude Code config directory: {}", claude_dir.display()));
+    }
+
+    if args.no_plugin {
+        say("skipped the Claude Code plugin (--no-plugin)");
+    } else {
+        match claude_plugin::claude_bin() {
+            Some(bin) => match claude_plugin::install(&bin, &args.marketplace) {
+                Ok(done) if done.is_empty() => say("the Claude Code plugin is already installed"),
+                Ok(done) => done.iter().for_each(say),
+                Err(e) => warn(format!(
+                    "{e:#}\n  Install it inside Claude Code: /plugin marketplace add {} and /plugin install {}\n  {LOCAL_MARKETPLACE_HINT}",
+                    args.marketplace,
+                    claude_plugin::PLUGIN_ID
+                )),
+            },
+            None => warn(format!(
+                "the claude CLI was not found. Inside Claude Code run: /plugin marketplace add {} and /plugin install {}",
+                args.marketplace,
+                claude_plugin::PLUGIN_ID
+            )),
+        }
+    }
+    for duplicate in duplicate_hooks(&claude_dir) {
+        warn(duplicate);
+    }
+
+    let settings_path = statusline::settings_path(&claude_dir);
+    let current = settings::SettingsFile::read(&settings_path).ok();
+    let ours_now = current
+        .as_ref()
+        .and_then(|s| statusline::ours(s.status_line()))
+        .is_some();
+    if args.statusline || ours_now {
+        match statusline::install(paths, &claude_dir, &exe)? {
+            statusline::InstallOutcome::Installed { backup } => {
+                say(format!("statusline set in {}", settings_path.display()));
+                if let Some(backup) = backup {
+                    say(format!("backup: {}", backup.display()));
+                }
+            }
+            statusline::InstallOutcome::Repaired => say("statusline now points to this binary"),
+            statusline::InstallOutcome::AlreadyInstalled => {
+                if args.statusline {
+                    say("statusline is already set up")
+                }
+            }
+        }
+        let cwd = std::env::current_dir().ok();
+        for file in statusline::overriding_files(cwd.as_deref()) {
+            warn(format!(
+                "{} also sets statusLine and wins over your user settings, so disclaude gets no plan limits there",
+                file.display()
+            ));
+        }
+    }
+
+    let mut autostart_runs_daemon = false;
+    if args.no_autostart {
+        say("skipped autostart (--no-autostart)");
+    } else {
+        if autostart::manages_daemon() {
+            stop_daemon(paths);
+        }
+        match autostart::install(&exe) {
+            Ok(done) => {
+                autostart_runs_daemon = autostart::manages_daemon();
+                if done.is_empty() {
+                    say("autostart is already set up");
+                }
+                done.iter().for_each(say);
+            }
+            Err(e) => warn(format!("autostart: {e:#}")),
+        }
+    }
+
+    if !autostart_runs_daemon {
+        if let Ok(status) = status::fetch(paths)
+            && status.version != crate::VERSION
+        {
+            say(format!(
+                "restarting the daemon ({} -> {})",
+                status.version,
+                crate::VERSION
+            ));
+            stop_daemon(paths);
+        }
+        if !instance::is_running(paths) {
+            spawn_detached_daemon()?;
+        }
+    }
+    if wait_until(Duration::from_secs(5), || status::fetch(paths).is_ok()) {
+        say("the daemon is running");
+    } else {
+        warn("the daemon did not start, run `disclaude doctor`");
+    }
+    if Config::load(&config_path)
+        .ok()
+        .and_then(|c| c.discord.client_id)
+        .is_none()
+    {
+        warn("set discord.clientId in config.json to show the presence in Discord (see docs/discord.md)");
+    }
+    say(format!("config: {}", config_path.display()));
+    println!("Done. Run `disclaude doctor` to check everything.");
+    Ok(())
+}
+
+pub fn uninstall(paths: &Paths, args: &UninstallArgs) -> Result<()> {
+    println!("Removing disclaude");
+    let claude_dir = Config::load(&paths.config_file())
+        .ok()
+        .and_then(|c| c.claude.config_dir)
+        .or_else(default_claude_config_dir)
+        .context("cannot determine the Claude Code config directory")?;
+
+    match autostart::uninstall() {
+        Ok(done) => done.iter().for_each(say),
+        Err(e) => warn(format!("autostart: {e:#}")),
+    }
+    if stop_daemon(paths) {
+        say("stopped the daemon");
+    }
+
+    match statusline::uninstall(paths, &claude_dir) {
+        Ok(statusline::UninstallOutcome::Restored) => say("restored the previous statusline"),
+        Ok(statusline::UninstallOutcome::ChangedSinceSetup) => warn(
+            "statusLine in settings.json was changed after setup and is left as it is. The backups next to settings.json hold the old value.",
+        ),
+        Ok(statusline::UninstallOutcome::NotInstalled) => {}
+        Err(e) => warn(format!("statusline: {e:#}")),
+    }
+
+    if !args.keep_plugin {
+        match claude_plugin::claude_bin() {
+            Some(bin) => match claude_plugin::uninstall(&bin) {
+                Ok(done) => done.iter().for_each(say),
+                Err(e) => warn(format!("{e:#}")),
+            },
+            None => warn(format!(
+                "the claude CLI was not found. Inside Claude Code run: /plugin uninstall {}",
+                claude_plugin::PLUGIN_ID
+            )),
+        }
+    }
+    say(format!(
+        "kept your settings in {} and {}",
+        paths.config_dir.display(),
+        paths.state_dir.display()
+    ));
+    println!("Done.");
+    Ok(())
+}
+
+pub fn stop_daemon(paths: &Paths) -> bool {
+    if !instance::is_running(paths) {
+        return false;
+    }
+    if let (Ok(info), Ok(token)) = (DaemonInfo::read(paths), read_token(paths)) {
+        let _ = http_client::request(
+            info.port,
+            "POST",
+            "/v1/shutdown",
+            Some(&token),
+            Some("{}"),
+            Duration::from_secs(2),
+        );
+    }
+    wait_until(Duration::from_secs(5), || !instance::is_running(paths))
+}
+
+fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if done() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+pub fn duplicate_hooks(claude_dir: &Path) -> Vec<String> {
+    let mut files = vec![statusline::settings_path(claude_dir)];
+    if let Ok(cwd) = std::env::current_dir() {
+        files.extend(settings::project_settings_files(&cwd));
+    }
+    files
+        .into_iter()
+        .filter_map(|path| {
+            let file = settings::SettingsFile::read(&path).ok()?;
+            settings::hook_commands(&file.root)
+                .iter()
+                .any(|c| statusline::is_disclaude_command(c) && c.contains("hook"))
+                .then(|| {
+                    format!(
+                        "{} also runs `disclaude hook`. With the plugin installed every event arrives twice, remove the entry there.",
+                        path.display()
+                    )
+                })
+        })
+        .collect()
+}

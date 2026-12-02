@@ -1,0 +1,6 @@
+# The binary is statically linked against musl on purpose so one build runs on every distribution.
+disclaude: statically-linked-binary
+# No man page yet, `disclaude --help` documents every command.
+disclaude: no-manual-page
+# Release notes are kept in CHANGELOG.md on GitHub, not as a Debian changelog.
+disclaude: no-changelog

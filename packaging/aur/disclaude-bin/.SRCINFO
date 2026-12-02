@@ -1,0 +1,18 @@
+pkgbase = disclaude-bin
+	pkgdesc = Discord Rich Presence for Claude Code
+	pkgver = @VERSION@
+	pkgrel = 1
+	url = https://github.com/XSaitoKung2X/disclaude
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	provides = disclaude
+	conflicts = disclaude
+	options = !strip
+	options = !debug
+	source_x86_64 = disclaude-x86_64-@VERSION@.tar.gz::@SOURCE_BASE@/disclaude-x86_64-unknown-linux-musl.tar.gz
+	sha256sums_x86_64 = @SHA256_X86_64@
+	source_aarch64 = disclaude-aarch64-@VERSION@.tar.gz::@SOURCE_BASE@/disclaude-aarch64-unknown-linux-musl.tar.gz
+	sha256sums_aarch64 = @SHA256_AARCH64@
+
+pkgname = disclaude-bin

@@ -1,0 +1,77 @@
+[package]
+name = "disclaude"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Discord Rich Presence for Claude Code"
+license = "MIT"
+repository = "https://github.com/XSaitoKung2X/disclaude"
+readme = "README.md"
+keywords = ["discord", "rich-presence", "claude-code", "cli"]
+categories = ["command-line-utilities"]
+default-run = "disclaude"
+
+[[bin]]
+name = "disclaude"
+path = "src/main.rs"
+
+[[bin]]
+name = "disclaudew"
+path = "src/bin/disclaudew.rs"
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+directories = "6"
+getrandom = "0.3"
+notify = "8"
+rust-embed = "8"
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "fs", "process", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3
+
+[package.metadata.deb]
+maintainer = "XSaitoKung2X <XSaitoKung2X@users.noreply.github.com>"
+copyright = "2026 XSaitoKung2X and disclaude contributors"
+license-file = ["LICENSE", "0"]
+extended-description = """\
+disclaude shows what Claude Code is doing as Discord Rich Presence: \
+the current activity, the number of sessions and today's token usage. \
+Run `disclaude setup` after installing to enable it."""
+section = "utils"
+priority = "optional"
+assets = [
+    ["target/release/disclaude", "usr/bin/", "755"],
+    ["packaging/systemd/disclaude.service", "usr/lib/systemd/user/", "644"],
+    ["README.md", "usr/share/doc/disclaude/README.md", "644"],
+    ["packaging/debian/lintian-overrides", "usr/share/lintian/overrides/disclaude", "644"],
+]
+
+[package.metadata.generate-rpm]
+summary = "Discord Rich Presence for Claude Code"
+assets = [
+    { source = "target/release/disclaude", dest = "/usr/bin/disclaude", mode = "755" },
+    { source = "packaging/systemd/disclaude.service", dest = "/usr/lib/systemd/user/disclaude.service", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/licenses/disclaude/LICENSE", mode = "644", doc = true },
+    { source = "README.md", dest = "/usr/share/doc/disclaude/README.md", mode = "644", doc = true },
+]

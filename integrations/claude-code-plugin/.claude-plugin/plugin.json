@@ -1,0 +1,13 @@
+{
+  "name": "disclaude",
+  "version": "0.1.0",
+  "description": "Sends Claude Code activity to the local disclaude daemon for Discord Rich Presence",
+  "author": {
+    "name": "XSaitoKung2X",
+    "url": "https://github.com/XSaitoKung2X"
+  },
+  "homepage": "https://github.com/XSaitoKung2X/disclaude",
+  "repository": "https://github.com/XSaitoKung2X/disclaude",
+  "license": "MIT",
+  "keywords": ["discord", "rich-presence", "status"]
+}

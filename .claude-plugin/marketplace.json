@@ -1,0 +1,17 @@
+{
+  "name": "disclaude",
+  "owner": {
+    "name": "XSaitoKung2X",
+    "url": "https://github.com/XSaitoKung2X"
+  },
+  "metadata": {
+    "description": "Discord Rich Presence for Claude Code"
+  },
+  "plugins": [
+    {
+      "name": "disclaude",
+      "source": "./integrations/claude-code-plugin",
+      "description": "Sends Claude Code activity to the local disclaude daemon for Discord Rich Presence"
+    }
+  ]
+}
