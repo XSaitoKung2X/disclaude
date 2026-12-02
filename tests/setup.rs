@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{Daemon, TestEnv, run_with_stdin};
+use common::{Daemon, Finish, TestEnv, run_with_stdin};
 use serde_json::{Value, json};
 
 const MOCK_CLAUDE: &str = r#"#!/bin/sh
@@ -67,8 +67,7 @@ fn run(env: &TestEnv, mock: &Mock, args: &[&str]) -> String {
         .args(args)
         .env("DISCLAUDE_CLAUDE_BIN", claude)
         .env("MOCK_STATE", &mock.state)
-        .output()
-        .unwrap();
+        .finish();
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -225,7 +224,7 @@ fn setup_adds_the_app_entry_and_asks_for_autostart_and_session_names_once() {
     );
     assert!(autostart.exists());
 
-    let output = env.command().args(["autostart", "off"]).output().unwrap();
+    let output = env.command().args(["autostart", "off"]).finish();
     assert!(output.status.success());
     assert!(!autostart.exists());
     run_interactive(&env, &mock, &["setup", "--no-plugin", "--session-names"], "");
@@ -290,8 +289,7 @@ fn setup_removes_the_old_systemd_service_in_every_state() {
             .env("DISCLAUDE_SYSTEMCTL", &systemctl)
             .env("DISCLAUDE_PACKAGE_UNIT", &package)
             .env("MOCK_STATE", &mock.state)
-            .output()
-            .unwrap();
+            .finish();
         let text = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success(), "case {case}: {text}");
         assert!(unit.symlink_metadata().is_err(), "case {case}: unit left: {text}");
@@ -321,7 +319,7 @@ fn doctor_reports_a_dead_autostart_path_and_setup_repairs_it() {
     assert!(text.contains("Exec=\""), "{text}");
 
     std::fs::write(&desktop, text.replace("Exec=\"", "Exec=\"/gone")).unwrap();
-    let output = env.command().arg("doctor").output().unwrap();
+    let output = env.command().arg("doctor").finish();
     let report = String::from_utf8_lossy(&output.stdout);
     assert!(!output.status.success());
     assert!(report.contains("no longer exists"), "{report}");
@@ -335,7 +333,7 @@ fn doctor_reports_a_dead_autostart_path_and_setup_repairs_it() {
 #[test]
 fn quit_keeps_disclaude_closed_until_it_is_started_again() {
     let env = TestEnv::new();
-    let start = env.command().arg("start").output().unwrap();
+    let start = env.command().arg("start").finish();
     assert!(
         start.status.success(),
         "{}",
@@ -343,7 +341,7 @@ fn quit_keeps_disclaude_closed_until_it_is_started_again() {
     );
     let daemon = Daemon::attach(env.paths());
 
-    let quit = env.command().arg("quit").output().unwrap();
+    let quit = env.command().arg("quit").finish();
     assert!(quit.status.success(), "{}", String::from_utf8_lossy(&quit.stderr));
     assert!(daemon.wait_exit(Duration::from_secs(5)));
     assert!(env.paths().quit_requested());
@@ -359,7 +357,7 @@ fn quit_keeps_disclaude_closed_until_it_is_started_again() {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].starts_with("  ok"), "{lines:?}");
 
-    assert!(env.command().arg("start").output().unwrap().status.success());
+    assert!(env.command().arg("start").finish().status.success());
     assert!(!env.paths().quit_requested());
     let daemon = Daemon::attach(env.paths());
     env.hook(&common::hook_payload("UserPromptSubmit", "q"));
@@ -398,7 +396,7 @@ fn setup_explains_the_local_marketplace_when_the_repository_is_unreachable() {
 }
 
 fn doctor_lines(env: &TestEnv, needle: &str) -> Vec<String> {
-    let output = env.command().arg("doctor").output().unwrap();
+    let output = env.command().arg("doctor").finish();
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter(|l| l.contains(needle))

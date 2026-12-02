@@ -99,8 +99,11 @@ impl TestEnv {
     }
 }
 
+/// Runs a command with piped stdio and fails with the command line instead of hanging when the
+/// process does not end or a process it started keeps its output pipes open (inherited handles).
 pub fn run_with_stdin(cmd: &mut Command, input: &str) -> std::process::Output {
-    use std::io::Write;
+    use std::io::{Read, Write};
+    let what = format!("{cmd:?}");
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -108,7 +111,51 @@ pub fn run_with_stdin(cmd: &mut Command, input: &str) -> std::process::Output {
         .spawn()
         .expect("spawn");
     child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-    child.wait_with_output().expect("wait")
+    let read = |mut pipe: Box<dyn Read + Send>| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let _ = pipe.read_to_end(&mut out);
+            let _ = tx.send(out);
+        });
+        rx
+    };
+    let stdout = read(Box::new(child.stdout.take().unwrap()));
+    let stderr = read(Box::new(child.stderr.take().unwrap()));
+    let deadline = Instant::now() + COMMAND_TIMEOUT;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("wait") {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("{what} did not exit within {COMMAND_TIMEOUT:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let collect = |rx: std::sync::mpsc::Receiver<Vec<u8>>, name: &str| {
+        rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| {
+            panic!("{what} exited, but its {name} stayed open: a process it started inherited the pipe")
+        })
+    };
+    std::process::Output {
+        status,
+        stdout: collect(stdout, "stdout"),
+        stderr: collect(stderr, "stderr"),
+    }
+}
+
+pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// `Command::output` with the timeout and the pipe check of `run_with_stdin`.
+pub trait Finish {
+    fn finish(&mut self) -> std::process::Output;
+}
+
+impl Finish for Command {
+    fn finish(&mut self) -> std::process::Output {
+        run_with_stdin(self, "")
+    }
 }
 
 pub struct Daemon {

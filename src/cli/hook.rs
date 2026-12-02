@@ -80,6 +80,7 @@ pub fn spawn_detached_daemon() -> Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        keep_std_handles_private();
         const DETACHED_PROCESS: u32 = 0x0000_0008;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -87,4 +88,30 @@ pub fn spawn_detached_daemon() -> Result<()> {
     }
     command.spawn()?;
     Ok(())
+}
+
+/// Windows passes every inheritable handle to a child, and the standard handles of this process
+/// are inheritable when its parent created them as pipes (Claude Code, tests). The daemon would
+/// then hold those pipes open, and whoever reads them would wait for the daemon to exit. Clearing
+/// the flag only affects children started from now on.
+#[cfg(windows)]
+fn keep_std_handles_private() {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetHandleInformation(handle: RawHandle, mask: u32, flags: u32) -> i32;
+    }
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        if !handle.is_null() {
+            // SAFETY: the handles belong to this process and stay open; failure is harmless.
+            unsafe {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
 }

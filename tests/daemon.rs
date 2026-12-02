@@ -2,7 +2,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{TestEnv, hook_payload};
+use common::{Finish, TestEnv, hook_payload};
 use serde_json::json;
 
 fn today_ts() -> String {
@@ -137,7 +137,7 @@ fn transcripts_provide_tokens_model_and_activity() {
 fn second_daemon_exits_with_already_running() {
     let env = TestEnv::new();
     let _daemon = env.start_daemon();
-    let output = env.command().arg("daemon").output().unwrap();
+    let output = env.command().arg("daemon").finish();
     assert_eq!(output.status.code(), Some(3), "{output:?}");
 }
 
