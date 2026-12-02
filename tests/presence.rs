@@ -88,10 +88,9 @@ impl FakeDiscord {
             #[cfg(windows)]
             {
                 use tokio::net::windows::named_pipe::ServerOptions;
-                let mut server = ServerOptions::new()
-                    .first_pipe_instance(true)
-                    .create(&endpoint)
-                    .unwrap();
+                // No first_pipe_instance: after `stop` the daemon may still hold its end of the old
+                // pipe for a moment, and the name is unique to this test anyway.
+                let mut server = ServerOptions::new().create(&endpoint).unwrap();
                 loop {
                     server.connect().await.unwrap();
                     let connected = server;

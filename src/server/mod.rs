@@ -183,11 +183,13 @@ async fn get_status(State(shared): AppState) -> Response {
     .into_response()
 }
 
-async fn post_dashboard_code(State(shared): AppState) -> Response {
+// The bodies of these requests carry nothing, but they are read anyway: closing a connection with
+// unread data makes the OS send a reset, and Windows clients then lose the response.
+async fn post_dashboard_code(State(shared): AppState, _body: Bytes) -> Response {
     axum::Json(json!({ "code": shared.auth.issue_code() })).into_response()
 }
 
-async fn post_shutdown(State(shared): AppState) -> Response {
+async fn post_shutdown(State(shared): AppState, _body: Bytes) -> Response {
     shared.request_shutdown();
     StatusCode::ACCEPTED.into_response()
 }
