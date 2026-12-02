@@ -45,6 +45,10 @@ impl Default for DiscordConfig {
     }
 }
 
+/// Where `presence.animated` loads the GIFs from. `npm run render:mascot` writes them.
+pub const ANIMATED_BASE: &str =
+    "https://raw.githubusercontent.com/XSaitoKung2X/disclaude/main/assets/mascot/gif/";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct PresenceConfig {
@@ -54,8 +58,30 @@ pub struct PresenceConfig {
     pub show_tokens: bool,
     pub show_model: bool,
     pub show_rate_limits: bool,
+    /// Which session names Discord may show. Names never leave the machine with `off`.
+    pub session_names: SessionNames,
+    /// Use the animated GIFs from the public repository instead of the uploaded images. Whether
+    /// Discord animates them is up to Discord.
+    pub animated: bool,
     pub labels: BTreeMap<Activity, String>,
     pub images: BTreeMap<Activity, String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum SessionNames {
+    /// Discord shows no session names.
+    #[default]
+    #[serde(rename = "off")]
+    Off,
+    /// The title set with /rename.
+    #[serde(rename = "title")]
+    Title,
+    /// The title set with /rename, otherwise the project folder name.
+    #[serde(rename = "title+project")]
+    TitleProject,
+    /// Also the title Claude Code generates from the conversation and the Git branch.
+    #[serde(rename = "all")]
+    All,
 }
 
 impl Default for PresenceConfig {
@@ -67,6 +93,8 @@ impl Default for PresenceConfig {
             show_tokens: true,
             show_model: true,
             show_rate_limits: false,
+            session_names: SessionNames::Off,
+            animated: false,
             labels: BTreeMap::new(),
             images: BTreeMap::new(),
         }
@@ -82,10 +110,12 @@ impl PresenceConfig {
     }
 
     pub fn image(&self, activity: Activity) -> String {
-        self.images
-            .get(&activity)
-            .cloned()
-            .unwrap_or_else(|| format!("mascot-{}", activity.key().to_ascii_lowercase()))
+        let key = format!("mascot-{}", activity.key().to_ascii_lowercase());
+        match self.images.get(&activity) {
+            Some(image) => image.clone(),
+            None if self.animated => format!("{ANIMATED_BASE}{key}.gif"),
+            None => key,
+        }
     }
 }
 
@@ -361,6 +391,26 @@ mod tests {
         assert!(Config::parse(r#"{"unknown": 1}"#).is_err());
         assert!(Config::parse(r#"{"presence": {"rotationSecs": 1}}"#).is_err());
         assert!(Config::parse(r#"{"presence": {"images": {"coding": "http://x"}}}"#).is_err());
+        let animated = Config::parse(r#"{"presence": {"animated": true, "images": {"idle": "my-idle"}}}"#)
+            .unwrap()
+            .presence;
+        assert_eq!(
+            animated.image(Activity::Coding),
+            format!("{ANIMATED_BASE}mascot-coding.gif")
+        );
+        assert_eq!(animated.image(Activity::Idle), "my-idle");
+        assert_eq!(PresenceConfig::default().image(Activity::Coding), "mascot-coding");
+        assert!(Config::parse(r#"{"presence": {"animated": "yes"}}"#).is_err());
+        let gifs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mascot/gif");
+        for activity in Activity::ALL {
+            let url = animated.image(activity);
+            if let Some(file) = url.strip_prefix(ANIMATED_BASE) {
+                assert!(
+                    gifs.join(file).is_file(),
+                    "missing {file}, run npm run render:mascot"
+                );
+            }
+        }
         let config = Config::parse(r#"{"$schema": "x", "presence": {"rotationSecs": 30}}"#).unwrap();
         assert_eq!(config.presence.rotation_secs, 30);
     }

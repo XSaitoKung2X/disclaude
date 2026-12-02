@@ -1,3 +1,4 @@
+mod app;
 mod daemon;
 mod dashboard;
 mod doctor;
@@ -21,6 +22,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Start disclaude and open the dashboard (what the app menu entry runs)
+    App,
+    /// Start disclaude in the background (what autostart runs at login)
+    Start,
+    /// Close disclaude. Claude Code events do not start it again until you open the app.
+    Quit,
+    /// Turn starting at login on or off
+    Autostart {
+        #[command(subcommand)]
+        action: app::AutostartAction,
+    },
     /// Run the background daemon in the foreground
     Daemon,
     /// Forward a Claude Code hook event from stdin to the daemon (used by the plugin)
@@ -65,6 +77,10 @@ pub fn run() -> ExitCode {
         Command::Hook => return hook::run(&paths),
         Command::Statusline => return statusline::run(&paths),
         Command::Daemon => return daemon::run(paths),
+        Command::App => app::app(&paths),
+        Command::Start => app::start(&paths),
+        Command::Quit => app::quit(&paths),
+        Command::Autostart { action } => app::autostart(action),
         Command::Status { json } => status::run(&paths, json),
         Command::Doctor => return doctor::run(&paths),
         Command::Dashboard { print } => dashboard::run(&paths, print),
@@ -87,9 +103,21 @@ pub fn run() -> ExitCode {
     }
 }
 
-pub fn run_daemon_detached() -> ExitCode {
-    match Paths::resolve() {
-        Ok(paths) => daemon::run(paths),
-        Err(_) => ExitCode::FAILURE,
+/// Entry point of `disclaudew.exe`, the Windows launcher without a console window.
+/// `app` opens the app, `start` (autostart) and no argument run the daemon after undoing a quit.
+pub fn run_launcher() -> ExitCode {
+    let Ok(paths) = Paths::resolve() else {
+        return ExitCode::FAILURE;
+    };
+    match std::env::args().nth(1).as_deref() {
+        Some("app") => match app::app(&paths) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
+        Some("daemon") => daemon::run(paths),
+        _ => {
+            paths.clear_quit();
+            daemon::run(paths)
+        }
     }
 }

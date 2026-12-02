@@ -7,7 +7,8 @@ use crate::core::paths::{Paths, default_claude_config_dir};
 use crate::core::time::now_ms;
 use crate::discord::discovery;
 use crate::setup::{
-    autostart, claude_plugin, current_exe, duplicate_hooks, settings, simplify_verbatim, statusline,
+    app_entry, autostart, claude_plugin, current_exe, duplicate_hooks, settings, simplify_verbatim,
+    statusline,
 };
 
 const NO_STATUSLINE_AFTER_MS: u64 = 10 * 60 * 1000;
@@ -91,7 +92,10 @@ pub fn run(paths: &Paths) -> ExitCode {
             crate::VERSION
         )),
         Some(s) => r.ok(format!("daemon running on 127.0.0.1:{} (pid {})", s.port, s.pid)),
-        None => r.fail("the daemon is not running. Start it with `disclaude daemon` or `disclaude setup`."),
+        None if paths.quit_requested() => {
+            r.ok("disclaude is closed by the user. Start it from the app menu.")
+        }
+        None => r.fail("disclaude is not running. Start it from the app menu or with `disclaude start`."),
     }
     if let Some(s) = &status {
         for warning in s
@@ -199,6 +203,9 @@ fn check_discord(r: &mut Report, config: Option<&Config>, unreachable: Option<St
 }
 
 fn check_autostart(r: &mut Report) {
+    if autostart::legacy_present() {
+        r.warn("the systemd service or LaunchAgent of an older disclaude is still set up. Run `disclaude setup` to replace it.");
+    }
     match autostart::installed() {
         Some(installed) => match &installed.binary {
             Some(binary) if !binary.exists() => r.fail(format!(
@@ -207,7 +214,11 @@ fn check_autostart(r: &mut Report) {
             )),
             _ => r.ok(format!("autostart: {}", installed.describe())),
         },
-        None => r.warn("no autostart, the daemon only starts with the first Claude Code event"),
+        None => r.ok("autostart is off (turn it on in the dashboard)"),
+    }
+    match app_entry::installed() {
+        Some(path) => r.ok(format!("app entry: {}", path.display())),
+        None => r.warn("disclaude is not in the app menu. Run `disclaude setup` to add it."),
     }
 }
 

@@ -15,9 +15,42 @@ pub fn clamp_text(text: &str) -> String {
     out
 }
 
+/// Names Discord may show, newest session first, without duplicates.
+fn shown_names(snapshot: &Snapshot, presence: &PresenceConfig) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for session in &snapshot.sessions {
+        if let Some(name) = session.names.display(presence.session_names)
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// The name of the session whose activity the presence shows.
+fn leading_name(snapshot: &Snapshot, presence: &PresenceConfig) -> Option<String> {
+    snapshot
+        .sessions
+        .iter()
+        .filter(|s| Some(s.activity) == snapshot.activity)
+        .max_by_key(|s| s.last_activity)?
+        .names
+        .display(presence.session_names)
+}
+
 pub fn rotating_lines(snapshot: &Snapshot, presence: &PresenceConfig) -> Vec<String> {
     let mut lines = Vec::new();
-    if presence.show_sessions && snapshot.session_count > 0 {
+    let names = shown_names(snapshot, presence);
+    if presence.show_sessions && snapshot.session_count > 1 && !names.is_empty() {
+        let shown: Vec<&str> = names.iter().take(2).map(String::as_str).collect();
+        let rest = snapshot.session_count.saturating_sub(shown.len());
+        lines.push(if rest > 0 {
+            format!("{}, +{rest}", shown.join(", "))
+        } else {
+            shown.join(", ")
+        });
+    } else if presence.show_sessions && snapshot.session_count > 0 {
         let sessions = match snapshot.session_count {
             1 => "1 session".to_string(),
             n => format!("{n} sessions"),
@@ -64,7 +97,11 @@ pub fn activity_payload(snapshot: &Snapshot, presence: &PresenceConfig, rotation
     if let Some(name) = &presence.name {
         payload.insert("name".into(), json!(clamp_text(name)));
     }
-    payload.insert("details".into(), json!(clamp_text(label)));
+    let details = match leading_name(snapshot, presence) {
+        Some(name) => format!("{label} · {name}"),
+        None => label.to_string(),
+    };
+    payload.insert("details".into(), json!(clamp_text(&details)));
     let lines = rotating_lines(snapshot, presence);
     if !lines.is_empty() {
         payload.insert("state".into(), json!(clamp_text(&lines[rotation % lines.len()])));
@@ -114,6 +151,7 @@ mod tests {
                 last_activity: 2,
                 subagents: 0,
                 model: Some("Opus 5.5".into()),
+                names: Default::default(),
             }],
             tokens_today: Usage {
                 input: 1,
@@ -202,5 +240,62 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(!p.contains("abcdef01"));
+    }
+
+    #[test]
+    fn animated_uses_the_gif_url() {
+        let presence = PresenceConfig {
+            animated: true,
+            ..Default::default()
+        };
+        let p = activity_payload(&snapshot(), &presence, 0).unwrap();
+        assert_eq!(
+            p["assets"]["large_image"],
+            format!("{}mascot-coding.gif", crate::core::config::ANIMATED_BASE)
+        );
+    }
+
+    #[test]
+    fn session_names_only_when_switched_on() {
+        use crate::core::config::SessionNames;
+        use crate::core::names::Names;
+        let mut snap = snapshot();
+        snap.sessions[0].names = Names {
+            title: Some("Release".into()),
+            project: Some("api".into()),
+            ..Default::default()
+        };
+        snap.sessions.push(SessionView {
+            id: "22222222".into(),
+            activity: Activity::WaitingReply,
+            started_at: 1,
+            last_activity: 1,
+            subagents: 0,
+            model: None,
+            names: Names {
+                project: Some("web".into()),
+                ..Default::default()
+            },
+        });
+        let off = activity_payload(&snap, &PresenceConfig::default(), 0).unwrap();
+        assert_eq!(off["details"], "Writing code");
+        assert!(!off.to_string().contains("Release"));
+        assert!(!off.to_string().contains("web"));
+
+        let presence = PresenceConfig {
+            session_names: SessionNames::TitleProject,
+            ..Default::default()
+        };
+        let on = activity_payload(&snap, &presence, 0).unwrap();
+        assert_eq!(on["details"], "Writing code · Release");
+        assert_eq!(on["state"], "Release, web");
+        snap.session_count = 3;
+        assert_eq!(rotating_lines(&snap, &presence)[0], "Release, web, +1");
+
+        let title_only = PresenceConfig {
+            session_names: SessionNames::Title,
+            ..Default::default()
+        };
+        assert_eq!(rotating_lines(&snap, &title_only)[0], "Release, +2");
     }
 }

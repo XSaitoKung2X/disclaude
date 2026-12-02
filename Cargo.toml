@@ -39,6 +39,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+mslnk = "0.1.8"
 winreg = "0.56"
 
 [dev-dependencies]
@@ -62,7 +63,8 @@ section = "utils"
 priority = "optional"
 assets = [
     ["target/release/disclaude", "usr/bin/", "755"],
-    ["packaging/systemd/disclaude.service", "usr/lib/systemd/user/", "644"],
+    ["packaging/linux/disclaude.desktop", "usr/share/applications/", "644"],
+    ["assets/mascot/avatar/avatar-512.png", "usr/share/icons/hicolor/512x512/apps/disclaude.png", "644"],
     ["README.md", "usr/share/doc/disclaude/README.md", "644"],
     ["packaging/debian/lintian-overrides", "usr/share/lintian/overrides/disclaude", "644"],
 ]
@@ -71,7 +73,8 @@ assets = [
 summary = "Discord Rich Presence for Claude Code"
 assets = [
     { source = "target/release/disclaude", dest = "/usr/bin/disclaude", mode = "755" },
-    { source = "packaging/systemd/disclaude.service", dest = "/usr/lib/systemd/user/disclaude.service", mode = "644" },
+    { source = "packaging/linux/disclaude.desktop", dest = "/usr/share/applications/disclaude.desktop", mode = "644" },
+    { source = "assets/mascot/avatar/avatar-512.png", dest = "/usr/share/icons/hicolor/512x512/apps/disclaude.png", mode = "644" },
     { source = "LICENSE", dest = "/usr/share/licenses/disclaude/LICENSE", mode = "644", doc = true },
     { source = "README.md", dest = "/usr/share/doc/disclaude/README.md", mode = "644", doc = true },
 ]

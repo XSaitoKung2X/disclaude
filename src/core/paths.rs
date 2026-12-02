@@ -63,6 +63,29 @@ impl Paths {
     pub fn log_file(&self) -> PathBuf {
         self.state_dir.join("daemon.log")
     }
+
+    /// Set when the user closed disclaude. Hooks then do not start the daemon again.
+    pub fn quit_file(&self) -> PathBuf {
+        self.state_dir.join("quit")
+    }
+
+    pub fn setup_state_file(&self) -> PathBuf {
+        self.state_dir.join("setup.json")
+    }
+
+    pub fn quit_requested(&self) -> bool {
+        self.quit_file().exists()
+    }
+
+    pub fn mark_quit(&self) -> anyhow::Result<()> {
+        crate::core::fsutil::ensure_private_dir(&self.state_dir)?;
+        std::fs::write(self.quit_file(), b"")?;
+        Ok(())
+    }
+
+    pub fn clear_quit(&self) {
+        let _ = std::fs::remove_file(self.quit_file());
+    }
 }
 
 pub fn env_path(name: &str) -> Option<PathBuf> {

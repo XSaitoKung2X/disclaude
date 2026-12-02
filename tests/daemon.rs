@@ -270,3 +270,44 @@ fn resumed_session_shows_up_again() {
         s["sessionCount"] == 1 && s["activity"] == "thinking"
     });
 }
+
+#[test]
+fn session_names_come_from_the_transcript_and_stay_out_of_the_log() {
+    let env = TestEnv::new();
+    let slug = env.claude_dir().join("projects/-work-billing");
+    std::fs::create_dir_all(&slug).unwrap();
+    let ts = today_ts();
+    std::fs::write(
+        slug.join("sess-n.jsonl"),
+        format!(
+            "{}\n{}\n",
+            r#"{"type":"custom-title","customTitle":"TITLE\u202eCANARY","sessionId":"sess-n"}"#,
+            format_args!(
+                r#"{{"type":"assistant","timestamp":"{ts}","cwd":"/work/billing-canary","gitBranch":"feat/x","message":{{"id":"m1","model":"claude-opus-5-5"}}}}"#
+            )
+        ),
+    )
+    .unwrap();
+    let daemon = {
+        let child = env
+            .command()
+            .env("DISCLAUDE_LOG", "trace")
+            .arg("daemon")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::mem::forget(child);
+        common::Daemon::attach(env.paths())
+    };
+    let snap = daemon.wait_for("names", |s| s["sessions"][0]["names"]["title"].is_string());
+    let names = &snap["sessions"][0]["names"];
+    assert_eq!(names["title"], "TITLECANARY");
+    assert_eq!(names["project"], "billing-canary");
+    assert_eq!(names["branch"], "feat/x");
+    std::thread::sleep(Duration::from_millis(200));
+    let log = std::fs::read_to_string(env.paths().log_file()).unwrap_or_default();
+    assert!(!log.contains("CANARY"), "{log}");
+    assert!(!log.contains("billing"), "{log}");
+}

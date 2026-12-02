@@ -22,6 +22,14 @@ pub enum Entry {
         ts: u64,
         model: Option<String>,
         usage: Option<Usage>,
+        /// Kept in memory only; the watcher turns it into a folder name.
+        cwd: Option<String>,
+        branch: Option<String>,
+    },
+    /// `/rename` (`custom: true`) or the title Claude Code generates (`custom: false`).
+    Title {
+        custom: bool,
+        text: String,
     },
     Interrupt {
         ts: u64,
@@ -80,6 +88,14 @@ struct Line<'a> {
     request_id: Option<Cow<'a, str>>,
     #[serde(borrow)]
     message: Option<Message<'a>>,
+    #[serde(borrow)]
+    cwd: Option<Cow<'a, str>>,
+    #[serde(rename = "gitBranch", borrow)]
+    git_branch: Option<Cow<'a, str>>,
+    #[serde(rename = "customTitle", borrow)]
+    custom_title: Option<Cow<'a, str>>,
+    #[serde(rename = "aiTitle", borrow)]
+    ai_title: Option<Cow<'a, str>>,
 }
 
 #[derive(Deserialize)]
@@ -122,10 +138,26 @@ struct RawUsage {
 pub fn parse_line(line: &str) -> Option<Entry> {
     let is_assistant = line.contains("\"assistant\"");
     let is_interrupt = line.contains(INTERRUPT_MARKER);
-    if !is_assistant && !is_interrupt {
+    let is_title = line.contains("\"custom-title\"") || line.contains("\"ai-title\"");
+    if !is_assistant && !is_interrupt && !is_title {
         return None;
     }
     let parsed: Line = serde_json::from_str(line).ok()?;
+    match parsed.kind.as_deref() {
+        Some("custom-title") => {
+            return Some(Entry::Title {
+                custom: true,
+                text: parsed.custom_title?.into_owned(),
+            });
+        }
+        Some("ai-title") => {
+            return Some(Entry::Title {
+                custom: false,
+                text: parsed.ai_title?.into_owned(),
+            });
+        }
+        _ => {}
+    }
     let ts = parsed
         .timestamp
         .as_deref()
@@ -145,6 +177,8 @@ pub fn parse_line(line: &str) -> Option<Entry> {
                     cache_creation: u.cache_creation_input_tokens,
                     cache_read: u.cache_read_input_tokens,
                 }),
+                cwd: parsed.cwd.map(Cow::into_owned),
+                branch: parsed.git_branch.filter(|b| !b.is_empty()).map(Cow::into_owned),
             })
         }
         "user" if is_interrupt && starts_with_marker(message.content) => Some(Entry::Interrupt { ts }),
@@ -266,6 +300,35 @@ mod tests {
         assert_eq!(parse_line(quoted), None);
         assert_eq!(parse_line("not json \"assistant\""), None);
         assert_eq!(parse_line(r#"{"type":"user","message":{"content":"hi"}}"#), None);
+    }
+
+    #[test]
+    fn parses_titles_folder_and_branch() {
+        let custom = r#"{"type":"custom-title","customTitle":"Release prep","sessionId":"s"}"#;
+        assert_eq!(
+            parse_line(custom),
+            Some(Entry::Title {
+                custom: true,
+                text: "Release prep".into()
+            })
+        );
+        let ai = r#"{"type":"ai-title","aiTitle":"Fix login bug","sessionId":"s"}"#;
+        assert_eq!(
+            parse_line(ai),
+            Some(Entry::Title {
+                custom: false,
+                text: "Fix login bug".into()
+            })
+        );
+        assert_eq!(parse_line(r#"{"type":"custom-title"}"#), None);
+        let line = r#"{"type":"assistant","timestamp":"2026-12-02T10:00:00Z","cwd":"/home/u/src/api","gitBranch":"main","message":{"id":"m"}}"#;
+        let Some(Entry::Assistant { cwd, branch, .. }) = parse_line(line) else {
+            panic!("not parsed");
+        };
+        assert_eq!(cwd.as_deref(), Some("/home/u/src/api"));
+        assert_eq!(branch.as_deref(), Some("main"));
+        let user = r#"{"type":"user","message":{"content":"set type to \"custom-title\" please"}}"#;
+        assert_eq!(parse_line(user), None);
     }
 
     #[test]

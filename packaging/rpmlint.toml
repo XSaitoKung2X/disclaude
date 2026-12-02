@@ -1,6 +1,14 @@
 # The binary is statically linked against musl on purpose so one build runs on every distribution.
+# The packages are built by cargo-generate-rpm for direct download, not for a distribution: they are
+# not signed (the release checks them with SHA256SUMS) and have no packager, group or build host tag.
+# rpmlint only knows Fedora's license list, which spells the MIT license differently.
 Filters = [
     "statically-linked-binary",
     "no-manual-page-for-binary",
     "no-changelogname-tag",
+    "no-signature",
+    "no-packager-tag",
+    "no-group-tag",
+    "no-buildhost-tag",
+    "invalid-license",
 ]

@@ -1,4 +1,4 @@
-import { compactNumber, duration, escapeHtml, percent, resetTime } from "./format.ts";
+import { compactNumber, duration, escapeHtml, percent, resetTime, sessionLabel } from "./format.ts";
 import { mascotSvg } from "./mascot.ts";
 import { DEFAULT_LABELS, type RateLimit, type Snapshot } from "./types.ts";
 
@@ -65,7 +65,7 @@ function sessions(snapshot: Snapshot, now: number): string {
   const rows = snapshot.sessions
     .map(
       (s) => `<tr>
-        <td class="mono">${escapeHtml(s.id)}</td>
+        <td>${escapeHtml(sessionLabel(s.names) ?? "–")} <span class="mono hint">${escapeHtml(s.id)}</span></td>
         <td><span class="dot ${s.activity}"></span>${DEFAULT_LABELS[s.activity]}</td>
         <td>${s.subagents > 0 ? `${s.subagents} agent${s.subagents > 1 ? "s" : ""}` : "–"}</td>
         <td>${escapeHtml(s.model ?? "–")}</td>
@@ -75,7 +75,7 @@ function sessions(snapshot: Snapshot, now: number): string {
     .join("");
   return `<section class="card wide">
     <h2>Sessions</h2>
-    <table><thead><tr><th>ID</th><th>Activity</th><th>Agents</th><th>Model</th><th>Running</th></tr></thead><tbody>${rows}</tbody></table>
+    <table><thead><tr><th>Session</th><th>Activity</th><th>Agents</th><th>Model</th><th>Running</th></tr></thead><tbody>${rows}</tbody></table>
   </section>`;
 }
 

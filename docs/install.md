@@ -31,7 +31,7 @@ yay -S disclaude-bin   # or paru, or makepkg by hand
 disclaude setup
 ```
 
-The packages install `/usr/bin/disclaude` and a systemd user unit in `/usr/lib/systemd/user/disclaude.service`. They do not enable anything by themselves. `disclaude setup` enables the unit for your user.
+The packages install `/usr/bin/disclaude`, the app menu entry `/usr/share/applications/disclaude.desktop` and its icon. They start nothing by themselves.
 
 ### Any other distribution
 
@@ -43,15 +43,13 @@ curl -fsSL https://raw.githubusercontent.com/XSaitoKung2X/disclaude/main/packagi
 
 Options as environment variables: `DISCLAUDE_VERSION=v0.1.0`, `DISCLAUDE_INSTALL_DIR=/some/dir`. The script verifies `SHA256SUMS` and installs nothing on a mismatch.
 
-### Autostart on Linux
+### App menu entry and autostart on Linux
 
-`disclaude setup` uses the first that works:
+Without a package, `disclaude setup` adds the app menu entry `~/.local/share/applications/disclaude.desktop` with its icon. It runs `disclaude app`, which starts disclaude and opens the dashboard.
 
-1. the packaged unit `/usr/lib/systemd/user/disclaude.service`, enabled with `systemctl --user enable`,
-2. its own unit in `~/.config/systemd/user/disclaude.service`,
-3. without a systemd user instance, an XDG autostart entry in `~/.config/autostart/disclaude.desktop`.
+Starting at login is off unless you turn it on: `setup` asks once, and the dashboard has a switch. It is an XDG autostart entry `~/.config/autostart/disclaude.desktop` that runs `disclaude start`. There is no systemd service. `setup` removes the systemd user service of disclaude 0.1.0 if it finds one, also when a package update already deleted the unit file.
 
-If the daemon is not running when Claude Code sends an event, the hook starts it in the background, so autostart is a convenience, not a requirement. `disclaude setup --no-autostart` skips it.
+As long as you have not closed disclaude with **Quit disclaude**, the first Claude Code event starts it in the background. After Quit it stays closed until you open it from the app menu or log in with autostart on.
 
 ## macOS
 
@@ -62,7 +60,7 @@ disclaude setup
 
 The binaries are not notarized. The install script downloads with `curl`, which sets no quarantine flag, so Gatekeeper does not block it. If you download the archive in a browser, run `xattr -d com.apple.quarantine ~/.local/bin/disclaude` once.
 
-Autostart is a LaunchAgent in `~/Library/LaunchAgents/io.github.xsaitokung2x.disclaude.plist`.
+`setup` adds `~/Applications/disclaude.app`, which starts disclaude and opens the dashboard. Starting at login is off unless you turn it on. It is a LaunchAgent in `~/Library/LaunchAgents/io.github.xsaitokung2x.disclaude.plist` that runs `disclaude start` once at login and does not keep anything running. macOS lists it under Login Items.
 
 ## Windows
 
@@ -73,7 +71,7 @@ irm https://raw.githubusercontent.com/XSaitoKung2X/disclaude/main/packaging/inst
 disclaude setup
 ```
 
-This installs `disclaude.exe` and `disclaudew.exe` into `%LOCALAPPDATA%\disclaude` and adds that folder to your user `PATH`. Open a new terminal afterwards. `disclaudew.exe` starts the daemon without a console window and is what the autostart entry in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` points to.
+This installs `disclaude.exe` and `disclaudew.exe` into `%LOCALAPPDATA%\disclaude` and adds that folder to your user `PATH`. Open a new terminal afterwards. `setup` adds disclaude to the Start menu. `disclaudew.exe` runs disclaude without a console window; the Start menu entry and, if you turn it on, the login entry in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` point to it.
 
 Set `DISCLAUDE_NO_PATH=1` to keep your `PATH` unchanged.
 
@@ -99,7 +97,7 @@ The marketplace then stays bound to that folder. To switch to GitHub later, run 
 
 ## Several Claude Code configurations
 
-If you use `CLAUDE_CONFIG_DIR`, run `disclaude setup` from a shell where it is set. Setup stores the path in `config.json` because autostart services do not see your shell environment. `disclaude doctor` warns when Claude Code and the daemon look at different directories.
+If you use `CLAUDE_CONFIG_DIR`, run `disclaude setup` from a shell where it is set. Setup stores the path in `config.json` because the app menu entry and autostart do not see your shell environment. `disclaude doctor` warns when Claude Code and the daemon look at different directories.
 
 ## Updating
 
@@ -111,4 +109,4 @@ Install the new version the same way and run `disclaude setup` again. It restart
 disclaude uninstall
 ```
 
-This stops the daemon, removes autostart and the Claude Code plugin and restores your previous statusline. Your settings stay in the config and state directories (see [configuration.md](configuration.md)). Then remove the binary or the package.
+This closes disclaude, removes the app menu entry, autostart and the Claude Code plugin and restores your previous statusline. Your settings stay in the config and state directories (see [configuration.md](configuration.md)). Then remove the binary or the package.

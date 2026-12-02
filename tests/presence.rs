@@ -241,3 +241,37 @@ fn missing_client_id_and_missing_discord_are_reported_not_fatal() {
     env.hook(&hook_payload("UserPromptSubmit", "s"));
     daemon.wait_for("still tracking", |s| s["activity"] == "thinking");
 }
+
+#[test]
+fn session_names_reach_discord_only_when_switched_on() {
+    let env = TestEnv::new();
+    env.write_config(&json!({ "server": { "port": 0 }, "discord": { "clientId": "123456789" } }));
+    let slug = env.claude_dir().join("projects/-work-api");
+    std::fs::create_dir_all(&slug).unwrap();
+    std::fs::write(
+        slug.join("sess-n.jsonl"),
+        "{\"type\":\"custom-title\",\"customTitle\":\"Release prep\",\"sessionId\":\"sess-n\"}\n",
+    )
+    .unwrap();
+    let discord = FakeDiscord::start(&env);
+    let daemon = start_daemon(&env);
+    env.hook(&hook_payload("UserPromptSubmit", "sess-n"));
+    daemon.wait_for("names", |s| s["sessions"][0]["names"]["title"] == "Release prep");
+    discord.wait_for("thinking", |a| last_details(a).as_deref() == Some("Thinking"));
+    assert!(
+        !discord
+            .activities()
+            .iter()
+            .any(|(_, a)| a.to_string().contains("Release")),
+        "names must stay out of Discord by default"
+    );
+
+    env.write_config(&json!({
+        "server": { "port": 0 },
+        "discord": { "clientId": "123456789" },
+        "presence": { "sessionNames": "title+project" },
+    }));
+    discord.wait_for("named", |a| {
+        last_details(a).as_deref() == Some("Thinking · Release prep")
+    });
+}

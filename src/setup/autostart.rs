@@ -5,12 +5,11 @@ use anyhow::Result;
 pub const SERVICE: &str = "disclaude.service";
 pub const LAUNCH_AGENT_LABEL: &str = "io.github.xsaitokung2x.disclaude";
 pub const RUN_VALUE: &str = "disclaude";
-const DESCRIPTION: &str = "disclaude - Discord Rich Presence for Claude Code";
+pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+pub const DESCRIPTION: &str = "Discord Rich Presence for Claude Code";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
-    SystemdPackage,
-    SystemdUser(PathBuf),
     XdgAutostart(PathBuf),
     LaunchAgent(PathBuf),
     WindowsRun,
@@ -25,36 +24,15 @@ pub struct Installed {
 impl Installed {
     pub fn describe(&self) -> String {
         match &self.kind {
-            Kind::SystemdPackage => format!("systemd user service ({SERVICE} from the package)"),
-            Kind::SystemdUser(path) => format!("systemd user service ({})", path.display()),
-            Kind::XdgAutostart(path) => format!("XDG autostart entry ({})", path.display()),
-            Kind::LaunchAgent(path) => format!("LaunchAgent ({})", path.display()),
-            Kind::WindowsRun => format!("Run entry HKCU\\{RUN_KEY}\\{RUN_VALUE}"),
+            Kind::XdgAutostart(path) => format!("starts at login ({})", path.display()),
+            Kind::LaunchAgent(path) => format!("starts at login ({})", path.display()),
+            Kind::WindowsRun => format!("starts at login (HKCU\\{RUN_KEY}\\{RUN_VALUE})"),
         }
     }
 }
 
-pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-
-pub fn systemd_escape(word: &str) -> String {
-    let escaped = word
-        .replace('\\', r"\\")
-        .replace('"', "\\\"")
-        .replace('%', "%%")
-        .replace('$', "$$");
-    format!("\"{escaped}\"")
-}
-
-pub fn systemd_unit(exe: &Path) -> String {
-    format!(
-        "[Unit]\nDescription={DESCRIPTION}\nDocumentation=https://github.com/XSaitoKung2X/disclaude\n\n\
-         [Service]\nType=simple\nExecStart={} daemon\nRestart=on-failure\nRestartSec=5\n\
-         SuccessExitStatus=3\nRestartPreventExitStatus=3\n\n[Install]\nWantedBy=default.target\n",
-        systemd_escape(&exe.display().to_string())
-    )
-}
-
-pub fn desktop_entry(exe: &Path) -> String {
+/// Quotes a path for the Exec key of a desktop entry.
+pub fn desktop_exec(exe: &Path, arg: &str) -> String {
     let inner: String = exe
         .display()
         .to_string()
@@ -65,10 +43,14 @@ pub fn desktop_entry(exe: &Path) -> String {
             c => vec![c],
         })
         .collect();
-    let exec = format!("\"{inner}\" daemon").replace('\\', r"\\");
+    format!("\"{inner}\" {arg}").replace('\\', r"\\")
+}
+
+pub fn desktop_entry(exe: &Path) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName=disclaude\nComment={DESCRIPTION}\nExec={exec}\n\
-         Terminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n"
+        "[Desktop Entry]\nType=Application\nName=disclaude\nComment={DESCRIPTION}\nExec={}\n\
+         Icon=disclaude\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
+        desktop_exec(exe, "start")
     )
 }
 
@@ -80,6 +62,7 @@ fn xml_escape(text: &str) -> String {
         .replace('\'', "&apos;")
 }
 
+/// Runs `disclaude start` once at login. No KeepAlive: this is a login item, not a service.
 pub fn launch_agent(exe: &Path) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -91,9 +74,11 @@ pub fn launch_agent(exe: &Path) -> String {
   <key>ProgramArguments</key>
   <array>
     <string>{}</string>
-    <string>daemon</string>
+    <string>start</string>
   </array>
   <key>RunAtLoad</key>
+  <true/>
+  <key>AbandonProcessGroup</key>
   <true/>
   <key>ProcessType</key>
   <string>Interactive</string>
@@ -109,7 +94,7 @@ pub fn launch_agent(exe: &Path) -> String {
 }
 
 pub fn run_value(launcher: &Path) -> String {
-    format!("\"{}\"", launcher.display())
+    format!("\"{}\" start", launcher.display())
 }
 
 pub fn windows_launcher(exe: &Path) -> PathBuf {
@@ -118,17 +103,6 @@ pub fn windows_launcher(exe: &Path) -> PathBuf {
         Some(i) => PathBuf::from(format!("{}disclaudew.exe", &text[..=i])),
         None => PathBuf::from("disclaudew.exe"),
     }
-}
-
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn binary_from_unit(text: &str) -> Option<PathBuf> {
-    let line = text.lines().find_map(|l| l.trim().strip_prefix("ExecStart="))?;
-    let first = line.trim_start_matches(['-', '@', '+', '!', ':']);
-    let words = super::statusline::split_command(first);
-    words
-        .into_iter()
-        .next()
-        .map(|w| PathBuf::from(w.replace("%%", "%").replace("$$", "$")))
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -159,7 +133,7 @@ pub fn binary_from_plist(text: &str) -> Option<PathBuf> {
 mod platform {
     use std::process::{Command, Stdio};
 
-    use anyhow::{Context, Result, bail};
+    use anyhow::{Context, Result};
 
     use super::*;
     use crate::core::fsutil;
@@ -174,117 +148,86 @@ mod platform {
         directories::BaseDirs::new().map(|b| b.config_dir().to_path_buf())
     }
 
-    fn user_unit() -> Option<PathBuf> {
-        config_home().map(|c| c.join("systemd").join("user").join(SERVICE))
-    }
-
     fn desktop_file() -> Option<PathBuf> {
         config_home().map(|c| c.join("autostart").join("disclaude.desktop"))
     }
 
-    fn systemctl(args: &[&str]) -> Result<()> {
+    fn systemctl(args: &[&str]) -> bool {
         let bin = crate::core::paths::env_path("DISCLAUDE_SYSTEMCTL").unwrap_or_else(|| "systemctl".into());
-        let status = Command::new(&bin)
+        Command::new(&bin)
             .arg("--user")
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .context("cannot run systemctl")?;
-        if !status.success() {
-            bail!("`systemctl --user {}` failed", args.join(" "));
+            .is_ok_and(|s| s.success())
+    }
+
+    fn legacy_files() -> Vec<PathBuf> {
+        let Some(config) = config_home() else {
+            return Vec::new();
+        };
+        let user = config.join("systemd").join("user");
+        [
+            user.join(SERVICE),
+            user.join("default.target.wants").join(SERVICE),
+        ]
+        .into_iter()
+        .filter(|p| p.symlink_metadata().is_ok())
+        .collect()
+    }
+
+    pub fn legacy_present() -> bool {
+        !legacy_files().is_empty() || package_unit().exists()
+    }
+
+    /// Removes the systemd user service of disclaude 0.1, also when a package update already
+    /// deleted the unit and only a dangling symlink is left. The caller stops the daemon first.
+    pub fn migrate_legacy() -> Result<Vec<String>> {
+        let files = legacy_files();
+        if files.is_empty() && !package_unit().exists() {
+            return Ok(Vec::new());
         }
-        Ok(())
-    }
-
-    fn systemd_available() -> bool {
-        systemctl(&["show-environment"]).is_ok()
-    }
-
-    pub fn manages_daemon() -> bool {
-        systemd_available()
+        let mut done = Vec::new();
+        if systemctl(&["disable", "--now", SERVICE]) {
+            done.push(format!("disabled the old systemd user service {SERVICE}"));
+        }
+        for file in legacy_files() {
+            std::fs::remove_file(&file).with_context(|| format!("cannot remove {}", file.display()))?;
+            done.push(format!("removed {}", file.display()));
+        }
+        if !files.is_empty() {
+            systemctl(&["daemon-reload"]);
+        }
+        Ok(done)
     }
 
     pub fn install(exe: &Path) -> Result<Vec<String>> {
-        let mut done = Vec::new();
-        if systemd_available() {
-            let unit = user_unit().context("cannot determine ~/.config")?;
-            if package_unit().exists() {
-                if unit.exists() {
-                    std::fs::remove_file(&unit)?;
-                    done.push(format!(
-                        "removed {} in favour of the packaged unit",
-                        unit.display()
-                    ));
-                }
-            } else {
-                let text = systemd_unit(exe);
-                if std::fs::read_to_string(&unit).ok().as_deref() != Some(text.as_str()) {
-                    std::fs::create_dir_all(unit.parent().context("invalid unit path")?)?;
-                    fsutil::write_atomic(&unit, text.as_bytes(), false)?;
-                    done.push(format!("wrote {}", unit.display()));
-                }
-            }
-            systemctl(&["daemon-reload"])?;
-            systemctl(&["enable", SERVICE])?;
-            systemctl(&["restart", SERVICE])?;
-            done.push(format!("enabled and started the systemd user service {SERVICE}"));
-            if let Some(desktop) = desktop_file().filter(|d| d.exists()) {
-                std::fs::remove_file(&desktop)?;
-            }
-        } else {
-            let desktop = desktop_file().context("cannot determine ~/.config")?;
-            let text = desktop_entry(exe);
-            if std::fs::read_to_string(&desktop).ok().as_deref() != Some(text.as_str()) {
-                std::fs::create_dir_all(desktop.parent().context("invalid autostart path")?)?;
-                fsutil::write_atomic(&desktop, text.as_bytes(), false)?;
-                done.push(format!("wrote the autostart entry {}", desktop.display()));
-            }
+        let desktop = desktop_file().context("cannot determine ~/.config")?;
+        let text = desktop_entry(exe);
+        if std::fs::read_to_string(&desktop).ok().as_deref() == Some(text.as_str()) {
+            return Ok(Vec::new());
         }
-        Ok(done)
+        std::fs::create_dir_all(desktop.parent().context("invalid autostart path")?)?;
+        fsutil::write_atomic(&desktop, text.as_bytes(), false)?;
+        Ok(vec![format!("disclaude starts at login ({})", desktop.display())])
     }
 
     pub fn uninstall() -> Result<Vec<String>> {
-        let mut done = Vec::new();
-        if systemd_available() {
-            let unit = user_unit();
-            let enabled = unit.as_ref().is_some_and(|u| u.exists()) || package_unit().exists();
-            if enabled && systemctl(&["disable", "--now", SERVICE]).is_ok() {
-                done.push(format!("stopped and disabled {SERVICE}"));
+        match desktop_file().filter(|d| d.exists()) {
+            Some(desktop) => {
+                std::fs::remove_file(&desktop)?;
+                Ok(vec![format!(
+                    "disclaude no longer starts at login (removed {})",
+                    desktop.display()
+                )])
             }
-            if let Some(unit) = unit.filter(|u| u.exists()) {
-                std::fs::remove_file(&unit)?;
-                let _ = systemctl(&["daemon-reload"]);
-                done.push(format!("removed {}", unit.display()));
-            }
+            None => Ok(Vec::new()),
         }
-        if let Some(desktop) = desktop_file().filter(|d| d.exists()) {
-            std::fs::remove_file(&desktop)?;
-            done.push(format!("removed {}", desktop.display()));
-        }
-        Ok(done)
     }
 
     pub fn installed() -> Option<Installed> {
-        if let Some(unit) = user_unit().filter(|u| u.exists()) {
-            let text = std::fs::read_to_string(&unit).ok()?;
-            return Some(Installed {
-                binary: binary_from_unit(&text),
-                kind: Kind::SystemdUser(unit),
-            });
-        }
-        if package_unit().exists() {
-            let enabled = config_home()
-                .map(|c| c.join("systemd/user/default.target.wants").join(SERVICE))
-                .is_some_and(|l| l.exists());
-            return enabled.then(|| Installed {
-                kind: Kind::SystemdPackage,
-                binary: std::fs::read_to_string(package_unit())
-                    .ok()
-                    .and_then(|t| binary_from_unit(&t)),
-            });
-        }
         let desktop = desktop_file().filter(|d| d.exists())?;
         let text = std::fs::read_to_string(&desktop).ok()?;
         Some(Installed {
@@ -298,7 +241,7 @@ mod platform {
 mod platform {
     use std::process::{Command, Stdio};
 
-    use anyhow::{Context, Result, bail};
+    use anyhow::{Context, Result};
 
     use super::*;
     use crate::core::fsutil;
@@ -311,55 +254,56 @@ mod platform {
         })
     }
 
-    fn domain() -> String {
-        format!("gui/{}", unsafe { libc::getuid() })
-    }
-
-    fn launchctl(args: &[&str]) -> Result<()> {
-        let status = Command::new("launchctl")
-            .args(args)
+    fn bootout() -> bool {
+        let target = format!("gui/{}/{LAUNCH_AGENT_LABEL}", unsafe { libc::getuid() });
+        Command::new("launchctl")
+            .args(["bootout", &target])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .context("cannot run launchctl")?;
-        if !status.success() {
-            bail!("`launchctl {}` failed", args.join(" "));
-        }
-        Ok(())
+            .is_ok_and(|s| s.success())
     }
 
-    pub fn manages_daemon() -> bool {
-        true
+    pub fn legacy_present() -> bool {
+        plist()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .is_some_and(|t| t.contains("<string>daemon</string>"))
+    }
+
+    /// disclaude 0.1 loaded a LaunchAgent that ran the daemon itself. The new agent only runs
+    /// `disclaude start` at login, so the old one is unloaded and rewritten by `install`.
+    pub fn migrate_legacy() -> Result<Vec<String>> {
+        if !legacy_present() {
+            return Ok(Vec::new());
+        }
+        bootout();
+        let path = plist().context("cannot determine the home directory")?;
+        std::fs::remove_file(&path)?;
+        Ok(vec![format!("removed the old LaunchAgent {}", path.display())])
     }
 
     pub fn install(exe: &Path) -> Result<Vec<String>> {
         let path = plist().context("cannot determine the home directory")?;
-        let mut done = Vec::new();
         let text = launch_agent(exe);
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
-            std::fs::create_dir_all(path.parent().context("invalid plist path")?)?;
-            fsutil::write_atomic(&path, text.as_bytes(), false)?;
-            done.push(format!("wrote {}", path.display()));
+        if std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
+            return Ok(Vec::new());
         }
-        let target = format!("{}/{LAUNCH_AGENT_LABEL}", domain());
-        let _ = launchctl(&["bootout", &target]);
-        launchctl(&["bootstrap", &domain(), &path.display().to_string()])?;
-        done.push(format!("loaded the LaunchAgent {LAUNCH_AGENT_LABEL}"));
-        Ok(done)
+        std::fs::create_dir_all(path.parent().context("invalid plist path")?)?;
+        fsutil::write_atomic(&path, text.as_bytes(), false)?;
+        Ok(vec![format!("disclaude starts at login ({})", path.display())])
     }
 
     pub fn uninstall() -> Result<Vec<String>> {
-        let mut done = Vec::new();
-        let target = format!("{}/{LAUNCH_AGENT_LABEL}", domain());
-        if launchctl(&["bootout", &target]).is_ok() {
-            done.push(format!("unloaded the LaunchAgent {LAUNCH_AGENT_LABEL}"));
-        }
-        if let Some(path) = plist().filter(|p| p.exists()) {
-            std::fs::remove_file(&path)?;
-            done.push(format!("removed {}", path.display()));
-        }
-        Ok(done)
+        let Some(path) = plist().filter(|p| p.exists()) else {
+            return Ok(Vec::new());
+        };
+        bootout();
+        std::fs::remove_file(&path)?;
+        Ok(vec![format!(
+            "disclaude no longer starts at login (removed {})",
+            path.display()
+        )])
     }
 
     pub fn installed() -> Option<Installed> {
@@ -380,20 +324,24 @@ mod platform {
 
     use super::*;
 
-    pub fn manages_daemon() -> bool {
-        false
-    }
-
     fn key(write: bool) -> std::io::Result<RegKey> {
         let flags = if write { KEY_READ | KEY_SET_VALUE } else { KEY_READ };
         RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(RUN_KEY, flags)
+    }
+
+    pub fn legacy_present() -> bool {
+        false
+    }
+
+    pub fn migrate_legacy() -> Result<Vec<String>> {
+        Ok(Vec::new())
     }
 
     pub fn install(exe: &Path) -> Result<Vec<String>> {
         let launcher = windows_launcher(exe);
         if !launcher.exists() {
             bail!(
-                "{} is missing, it starts the daemon without a console window. Reinstall disclaude.",
+                "{} is missing, it starts disclaude without a console window. Reinstall disclaude.",
                 launcher.display()
             );
         }
@@ -414,7 +362,7 @@ mod platform {
         run.set_value(RUN_VALUE, &value)
             .context("cannot write the Run entry")?;
         Ok(vec![format!(
-            "added the autostart entry HKCU\\{RUN_KEY}\\{RUN_VALUE}"
+            "disclaude starts at login (HKCU\\{RUN_KEY}\\{RUN_VALUE})"
         )])
     }
 
@@ -426,7 +374,7 @@ mod platform {
         run.delete_value(RUN_VALUE)
             .context("cannot remove the Run entry")?;
         Ok(vec![format!(
-            "removed the autostart entry HKCU\\{RUN_KEY}\\{RUN_VALUE}"
+            "disclaude no longer starts at login (removed HKCU\\{RUN_KEY}\\{RUN_VALUE})"
         )])
     }
 
@@ -446,8 +394,12 @@ mod platform {
 mod platform {
     use super::*;
 
-    pub fn manages_daemon() -> bool {
+    pub fn legacy_present() -> bool {
         false
+    }
+
+    pub fn migrate_legacy() -> Result<Vec<String>> {
+        Ok(Vec::new())
     }
 
     pub fn install(_exe: &Path) -> Result<Vec<String>> {
@@ -475,8 +427,13 @@ pub fn installed() -> Option<Installed> {
     platform::installed()
 }
 
-pub fn manages_daemon() -> bool {
-    platform::manages_daemon()
+/// True when a service-style autostart of disclaude 0.1 is still set up.
+pub fn legacy_present() -> bool {
+    platform::legacy_present()
+}
+
+pub fn migrate_legacy() -> Result<Vec<String>> {
+    platform::migrate_legacy()
 }
 
 #[cfg(test)]
@@ -486,25 +443,18 @@ mod tests {
     const ODD: &str = "/home/a b/it's \"$HOME\" 100%/disclaude";
 
     #[test]
-    fn systemd_unit_quotes_and_round_trips_the_path() {
-        let unit = systemd_unit(Path::new(ODD));
-        assert!(unit.contains(r#"ExecStart="/home/a b/it's \"$$HOME\" 100%%/disclaude" daemon"#));
-        assert!(unit.contains("RestartPreventExitStatus=3"));
-        assert_eq!(binary_from_unit(&unit).unwrap(), PathBuf::from(ODD));
-    }
-
-    #[test]
     fn desktop_entry_quotes_and_round_trips_the_path() {
         let entry = desktop_entry(Path::new(ODD));
-        assert!(entry.contains(r#"Exec="/home/a b/it's \\"\\$HOME\\" 100%%/disclaude" daemon"#));
+        assert!(entry.contains(r#"Exec="/home/a b/it's \\"\\$HOME\\" 100%%/disclaude" start"#));
         assert_eq!(binary_from_desktop(&entry).unwrap(), PathBuf::from(ODD));
     }
 
     #[test]
-    fn launch_agent_escapes_xml() {
+    fn launch_agent_escapes_xml_and_is_no_service() {
         let plist = launch_agent(Path::new("/Users/a&b/<x>/disclaude"));
         assert!(plist.contains("<string>/Users/a&amp;b/&lt;x&gt;/disclaude</string>"));
-        assert!(plist.contains(LAUNCH_AGENT_LABEL));
+        assert!(plist.contains("<string>start</string>"));
+        assert!(!plist.contains("KeepAlive"));
         assert_eq!(
             binary_from_plist(&plist).unwrap(),
             PathBuf::from("/Users/a&b/<x>/disclaude")
@@ -517,7 +467,7 @@ mod tests {
         let value = run_value(&windows_launcher(exe));
         assert_eq!(
             value,
-            r#""C:\Users\Jo Doe\AppData\Local\disclaude\disclaudew.exe""#
+            r#""C:\Users\Jo Doe\AppData\Local\disclaude\disclaudew.exe" start"#
         );
     }
 }

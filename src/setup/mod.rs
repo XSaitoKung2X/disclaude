@@ -1,17 +1,21 @@
+pub mod app_entry;
 pub mod autostart;
 pub mod claude_plugin;
 pub mod settings;
 pub mod statusline;
 
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use clap::Args;
+use serde::{Deserialize, Serialize};
 
 use crate::cli::hook::spawn_detached_daemon;
 use crate::cli::status;
-use crate::core::config::Config;
+use crate::core::config::{Config, SessionNames};
+use crate::core::fsutil;
 use crate::core::http_client;
 use crate::core::paths::{Paths, default_claude_config_dir};
 use crate::daemon::instance::{self, DaemonInfo, read_token};
@@ -23,15 +27,59 @@ pub struct SetupArgs {
     /// Also show disclaude in the Claude Code statusline to read plan limits and context usage
     #[arg(long)]
     pub statusline: bool,
-    /// Do not start the daemon automatically at login
+    /// Start disclaude at login
+    #[arg(long, conflicts_with = "no_autostart")]
+    pub autostart: bool,
+    /// Do not start disclaude at login (removes an existing autostart entry)
     #[arg(long)]
     pub no_autostart: bool,
+    /// Show session names (your /rename title or the project folder) in Discord
+    #[arg(long, conflicts_with = "no_session_names")]
+    pub session_names: bool,
+    /// Do not show session names in Discord
+    #[arg(long)]
+    pub no_session_names: bool,
     /// Do not install the Claude Code plugin with the claude CLI
     #[arg(long)]
     pub no_plugin: bool,
     /// Plugin marketplace source: GitHub owner/repo, git URL or local path
     #[arg(long, default_value = claude_plugin::DEFAULT_SOURCE)]
     pub marketplace: String,
+}
+
+/// Answers given during an interactive setup, so a later setup does not ask again.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct SetupState {
+    asked_autostart: bool,
+    asked_session_names: bool,
+}
+
+impl SetupState {
+    fn load(paths: &Paths) -> Self {
+        std::fs::read(paths.setup_state_file())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, paths: &Paths) -> Result<()> {
+        fsutil::ensure_private_dir(&paths.state_dir)?;
+        fsutil::write_atomic(&paths.setup_state_file(), &serde_json::to_vec_pretty(self)?, true)
+    }
+}
+
+fn interactive() -> bool {
+    std::env::var("DISCLAUDE_ASSUME_TTY").is_ok_and(|v| v == "1")
+        || (std::io::stdin().is_terminal() && std::io::stdout().is_terminal())
+}
+
+fn ask(question: &str) -> bool {
+    print!("  {question} [y/N] ");
+    let _ = std::io::stdout().flush();
+    let mut answer = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut answer);
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
 #[derive(Args, Debug, Default)]
@@ -139,39 +187,93 @@ pub fn setup(paths: &Paths, args: &SetupArgs) -> Result<()> {
         }
     }
 
-    let mut autostart_runs_daemon = false;
-    if args.no_autostart {
-        say("skipped autostart (--no-autostart)");
-    } else {
-        if autostart::manages_daemon() {
-            stop_daemon(paths);
-        }
-        match autostart::install(&exe) {
-            Ok(done) => {
-                autostart_runs_daemon = autostart::manages_daemon();
-                if done.is_empty() {
-                    say("autostart is already set up");
-                }
-                done.iter().for_each(say);
-            }
-            Err(e) => warn(format!("autostart: {e:#}")),
+    paths.clear_quit();
+    if autostart::legacy_present() {
+        stop_daemon(paths);
+        match autostart::migrate_legacy() {
+            Ok(done) => done.iter().for_each(say),
+            Err(e) => warn(format!("old autostart: {e:#}")),
         }
     }
+    match app_entry::install(&exe) {
+        Ok(done) => done.iter().for_each(say),
+        Err(e) => warn(format!("app entry: {e:#}")),
+    }
 
-    if !autostart_runs_daemon {
-        if let Ok(status) = status::fetch(paths)
-            && status.version != crate::VERSION
-        {
-            say(format!(
-                "restarting the daemon ({} -> {})",
-                status.version,
-                crate::VERSION
-            ));
-            stop_daemon(paths);
+    let mut state = SetupState::load(paths);
+    let wanted = if args.autostart || args.no_autostart {
+        state.asked_autostart = true;
+        Some(args.autostart)
+    } else if autostart::installed().is_some() {
+        Some(true)
+    } else if !state.asked_autostart && interactive() {
+        state.asked_autostart = true;
+        Some(ask("Start disclaude at login?"))
+    } else {
+        None
+    };
+    let result = match wanted {
+        Some(true) => autostart::install(&exe),
+        Some(false) => autostart::uninstall(),
+        None => Ok(vec![
+            "disclaude does not start at login. Turn it on in the dashboard if you like.".to_string(),
+        ]),
+    };
+    match result {
+        Ok(done) => done.iter().for_each(say),
+        Err(e) => warn(format!("autostart: {e:#}")),
+    }
+
+    let names = if args.session_names || args.no_session_names {
+        state.asked_session_names = true;
+        Some(args.session_names)
+    } else if !state.asked_session_names
+        && config.presence.session_names == SessionNames::Off
+        && interactive()
+    {
+        state.asked_session_names = true;
+        Some(ask(
+            "Show session names (your /rename title or the project folder) in Discord? Everyone who sees your profile can read them.",
+        ))
+    } else {
+        None
+    };
+    if let Some(show) = names {
+        let mut config = Config::load(&config_path)?;
+        let value = if show {
+            SessionNames::TitleProject
+        } else {
+            SessionNames::Off
+        };
+        if config.presence.session_names != value {
+            config.presence.session_names = value;
+            config.save(&config_path)?;
         }
-        if !instance::is_running(paths) {
-            spawn_detached_daemon()?;
-        }
+        say(if show {
+            "Discord shows session names"
+        } else {
+            "Discord shows no session names"
+        });
+    }
+    if let Err(e) = state.save(paths) {
+        warn(format!(
+            "cannot save {}: {e:#}",
+            paths.setup_state_file().display()
+        ));
+    }
+
+    if let Ok(status) = status::fetch(paths)
+        && status.version != crate::VERSION
+    {
+        say(format!(
+            "restarting the daemon ({} -> {})",
+            status.version,
+            crate::VERSION
+        ));
+        stop_daemon(paths);
+    }
+    if !instance::is_running(paths) {
+        spawn_detached_daemon()?;
     }
     if wait_until(Duration::from_secs(5), || status::fetch(paths).is_ok()) {
         say("the daemon is running");
@@ -186,7 +288,7 @@ pub fn setup(paths: &Paths, args: &SetupArgs) -> Result<()> {
         warn("set discord.clientId in config.json to show the presence in Discord (see docs/discord.md)");
     }
     say(format!("config: {}", config_path.display()));
-    println!("Done. Run `disclaude doctor` to check everything.");
+    println!("Done. Open disclaude from your app menu. `disclaude doctor` checks the installation.");
     Ok(())
 }
 
@@ -204,6 +306,14 @@ pub fn uninstall(paths: &Paths, args: &UninstallArgs) -> Result<()> {
     }
     if stop_daemon(paths) {
         say("stopped the daemon");
+    }
+    match autostart::migrate_legacy() {
+        Ok(done) => done.iter().for_each(say),
+        Err(e) => warn(format!("old autostart: {e:#}")),
+    }
+    match app_entry::uninstall() {
+        Ok(done) => done.iter().for_each(say),
+        Err(e) => warn(format!("app entry: {e:#}")),
     }
 
     match statusline::uninstall(paths, &claude_dir) {
@@ -253,7 +363,7 @@ pub fn stop_daemon(paths: &Paths) -> bool {
     wait_until(Duration::from_secs(5), || !instance::is_running(paths))
 }
 
-fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
+pub fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
         if done() {

@@ -160,7 +160,7 @@ jobs:
             dnf install -y ./dist/disclaude-*.x86_64.rpm
           fi
           disclaude --version
-          test -f /usr/lib/systemd/user/disclaude.service
+          test -f /usr/share/applications/disclaude.desktop && test -f /usr/share/icons/hicolor/512x512/apps/disclaude.png
 
   aur:
     needs: packages
@@ -182,4 +182,4 @@ jobs:
           su builder -c 'cd ~/pkg && makepkg --noconfirm && makepkg --printsrcinfo | grep -v "^#" | diff - .SRCINFO'
           pacman -U --noconfirm /home/builder/pkg/disclaude-bin-*.pkg.tar.zst
           disclaude --version
-          test -f /usr/lib/systemd/user/disclaude.service
+          test -f /usr/share/applications/disclaude.desktop && test -f /usr/share/icons/hicolor/512x512/apps/disclaude.png

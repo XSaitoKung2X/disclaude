@@ -40,6 +40,10 @@ Discord accepts at most one update every 15 seconds. disclaude sends the first c
 - `presence.name` asks Discord to show a different name than the application name. Whether Discord honours it for your client has not been confirmed yet. If it does not, rename the application in the Developer Portal.
 - An `https://` URL in `presence.images` can point to an animated GIF. Whether Discord animates it in the presence has not been confirmed yet. Uploaded assets are always static.
 
+### Animated mascot
+
+Turn on "Animated mascot in Discord" in the dashboard, or set `presence.animated` to `true`. The presence then uses the GIFs in [`assets/mascot/gif`](../assets/mascot/gif) from this repository instead of the uploaded images, so nothing has to be uploaded for them. Discord loads them through its image proxy. If your client shows them as still images, Discord does not play GIFs there, and the option makes no difference except for the source of the image. Changing the image with each update is no alternative, because Discord accepts an update at most every 15 seconds.
+
 ## Where disclaude looks for Discord
 
 | Platform | Places |

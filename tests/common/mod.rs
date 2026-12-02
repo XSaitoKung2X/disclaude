@@ -64,9 +64,14 @@ impl TestEnv {
             .env("DISCLAUDE_CLAUDE_BIN", self.root().join("no-claude-cli"))
             .env("DISCLAUDE_SYSTEMCTL", self.root().join("no-systemctl"))
             .env("DISCLAUDE_PACKAGE_UNIT", self.root().join("no-package-unit"))
+            .env(
+                "DISCLAUDE_PACKAGE_DESKTOP",
+                self.root().join("no-package-desktop"),
+            )
             .env("HOME", self.home())
             .env("XDG_CONFIG_HOME", self.home().join(".config"))
             .env("XDG_STATE_HOME", self.home().join(".local/state"))
+            .env("XDG_DATA_HOME", self.home().join(".local/share"))
             .env("USERPROFILE", self.home())
             .env("DISCLAUDE_LOG", "warn");
         cmd
@@ -185,6 +190,18 @@ impl Daemon {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn wait_exit(&self, timeout: Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        while std::time::Instant::now() < deadline {
+            if !disclaude::daemon::instance::is_running(&self.paths) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
     }
 
     pub fn shutdown(&mut self) {

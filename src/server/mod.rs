@@ -45,12 +45,15 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/status", get(get_status))
         .route("/dashboard-code", post(post_dashboard_code))
         .route("/shutdown", post(post_shutdown))
+        .route("/quit", post(post_quit))
         .layer(DefaultBodyLimit::max(MAX_EVENT_BODY))
         .layer(middleware::from_fn_with_state(shared.clone(), guard_v1));
     let api = Router::new()
         .route("/snapshot", get(api_snapshot))
         .route("/csrf", get(api_csrf))
         .route("/config", get(api_config_get).put(api_config_put))
+        .route("/quit", post(api_quit))
+        .route("/autostart", get(api_autostart_get).put(api_autostart_put))
         .layer(DefaultBodyLimit::max(MAX_CONFIG_BODY))
         .layer(middleware::from_fn_with_state(shared.clone(), guard_api));
     Router::new()
@@ -187,6 +190,79 @@ async fn post_dashboard_code(State(shared): AppState) -> Response {
 async fn post_shutdown(State(shared): AppState) -> Response {
     shared.request_shutdown();
     StatusCode::ACCEPTED.into_response()
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AutostartRequest {
+    enabled: bool,
+}
+
+fn quit(shared: &Shared) -> Response {
+    if let Err(e) = shared.paths.mark_quit() {
+        tracing::error!("cannot write the quit marker: {e:#}");
+        return deny(StatusCode::INTERNAL_SERVER_ERROR, "cannot close disclaude");
+    }
+    tracing::info!("closed by the user");
+    shared.request_shutdown();
+    StatusCode::ACCEPTED.into_response()
+}
+
+async fn post_quit(State(shared): AppState, body: Bytes) -> Response {
+    if serde_json::from_slice::<Empty>(&body).is_err() {
+        return deny(StatusCode::BAD_REQUEST, "expected {}");
+    }
+    quit(&shared)
+}
+
+async fn api_quit(State(shared): AppState, axum::Json(_): axum::Json<Empty>) -> Response {
+    quit(&shared)
+}
+
+fn autostart_state() -> Value {
+    match crate::setup::autostart::installed() {
+        Some(installed) => json!({ "enabled": true, "description": installed.describe() }),
+        None => json!({ "enabled": false, "description": null }),
+    }
+}
+
+async fn api_autostart_get() -> Response {
+    match tokio::task::spawn_blocking(autostart_state).await {
+        Ok(state) => axum::Json(state).into_response(),
+        Err(_) => deny(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "cannot read the autostart state",
+        ),
+    }
+}
+
+/// Always points autostart at the binary of this daemon, never at anything from the request.
+async fn api_autostart_put(axum::Json(request): axum::Json<AutostartRequest>) -> Response {
+    let result = tokio::task::spawn_blocking(move || {
+        if request.enabled {
+            crate::setup::autostart::install(&crate::setup::current_exe()?)
+        } else {
+            crate::setup::autostart::uninstall()
+        }
+        .map(|_| autostart_state())
+    })
+    .await;
+    match result {
+        Ok(Ok(state)) => axum::Json(state).into_response(),
+        Ok(Err(e)) => {
+            tracing::warn!("autostart: {e:#}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(json!({ "error": format!("{e:#}") })),
+            )
+                .into_response()
+        }
+        Err(_) => deny(StatusCode::INTERNAL_SERVER_ERROR, "cannot change autostart"),
+    }
 }
 
 async fn get_auth(State(shared): AppState, Query(query): Query<HashMap<String, String>>) -> Response {

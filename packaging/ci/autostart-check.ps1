@@ -1,5 +1,6 @@
-# CI check for criterion 21 on Windows: the Run entry starts disclaudew.exe from a path with spaces,
-# the daemon reads the Claude config directory chosen at setup time, uninstall removes everything.
+# CI check on Windows: setup --autostart writes a Run entry that starts disclaudew.exe from a path with
+# spaces and a Start menu shortcut. The login start undoes a quit, the daemon reads the Claude config
+# directory chosen at setup time, uninstall removes everything.
 # It changes the real user setup, so run it only on disposable CI runners.
 param([Parameter(Mandatory = $true)][string]$BinDir)
 $ErrorActionPreference = 'Stop'
@@ -18,17 +19,22 @@ $line = '{"type":"assistant","requestId":"r","timestamp":"' + $ts + '","message"
 [System.IO.File]::WriteAllText((Join-Path $projects 's.jsonl'), $line + "`n")
 
 foreach ($round in 1, 2) {
-    & $exe setup --no-plugin
+    & $exe setup --no-plugin --autostart
     if ($LASTEXITCODE -ne 0) { throw "setup failed in round $round" }
 }
 $run = (Get-ItemProperty $runKey).disclaude
-$expected = '"' + (Join-Path $install 'disclaudew.exe') + '"'
+$expected = '"' + (Join-Path $install 'disclaudew.exe') + '" start'
 if ($run -ne $expected) { throw "unexpected Run entry: $run" }
 
+$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'disclaude.lnk'
+if (-not (Test-Path $shortcut)) { throw "missing Start menu shortcut $shortcut" }
+
+& $exe quit
+if ($LASTEXITCODE -ne 0) { throw 'quit failed' }
 Get-Process disclaude, disclaudew -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 Remove-Item Env:\CLAUDE_CONFIG_DIR
-Start-Process -FilePath $run.Trim('"')
+Start-Process -FilePath (Join-Path $install 'disclaudew.exe') -ArgumentList 'start'
 
 $ok = $false
 for ($i = 0; $i -lt 50; $i++) {
@@ -45,4 +51,7 @@ if (Get-Process disclaude, disclaudew -ErrorAction SilentlyContinue | Where-Obje
 & $exe status *> $null
 if ($LASTEXITCODE -eq 0) { throw 'the daemon still runs after uninstall' }
 if ((Get-ItemProperty $runKey).disclaude) { throw 'the Run entry is still there' }
+if (Test-Path $shortcut) { throw 'the Start menu shortcut is still there' }
 Write-Host 'autostart check passed'
+# The last native call above is expected to fail; its exit code must not become the script's.
+exit 0

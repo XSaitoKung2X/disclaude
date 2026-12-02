@@ -3,8 +3,16 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 import { Resvg } from "@resvg/resvg-js";
-import { avatarSvg, mascotSvg, STATUS_ICONS, statusIconSvg } from "../src/mascot.ts";
+import {
+  avatarSvg,
+  GIF_FRAME_MS,
+  mascotFrames,
+  mascotSvg,
+  STATUS_ICONS,
+  statusIconSvg,
+} from "../src/mascot.ts";
 import { ACTIVITIES } from "../src/types.ts";
+import { encodeGif } from "./gif.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "assets", "mascot");
 const size = 512;
@@ -12,6 +20,8 @@ const size = 512;
 mkdirSync(join(root, "svg"), { recursive: true });
 mkdirSync(join(root, "png"), { recursive: true });
 mkdirSync(join(root, "avatar"), { recursive: true });
+mkdirSync(join(root, "gif"), { recursive: true });
+const gifSize = 256;
 
 function chunk(type: string, data: Buffer): Buffer {
   const head = Buffer.alloc(8);
@@ -58,6 +68,17 @@ for (const activity of ACTIVITIES) {
     .asPng();
   writeFileSync(join(root, "png", `mascot-${key}.png`), png);
   console.log(`rendered mascot-${key}.png`);
+
+  const frames = mascotFrames(activity, gifSize).map(
+    (frame) =>
+      new Resvg(frame, { background: "rgba(0,0,0,0)", font: { loadSystemFonts: false } }).render()
+        .pixels,
+  );
+  writeFileSync(
+    join(root, "gif", `mascot-${key}.gif`),
+    encodeGif(frames, gifSize, gifSize, GIF_FRAME_MS),
+  );
+  console.log(`rendered mascot-${key}.gif`);
 }
 
 for (const icon of STATUS_ICONS) {

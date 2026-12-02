@@ -29,14 +29,6 @@ esac
 
 const MOCK_SYSTEMCTL: &str = r#"#!/bin/sh
 echo "$*" >> "$MOCK_STATE/systemctl"
-case "$*" in
-  "--user restart disclaude.service")
-    "$MOCK_DISCLAUDE" daemon </dev/null >/dev/null 2>&1 &
-    ;;
-  "--user disable --now disclaude.service")
-    "$MOCK_DISCLAUDE" status >/dev/null 2>&1 && kill "$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$DISCLAUDE_STATE_DIR/daemon.json")"
-    ;;
-esac
 exit 0
 "#;
 
@@ -185,68 +177,145 @@ fn statusline_without_a_previous_one_prints_its_own_line() {
     assert!(!env.claude_dir().join("settings.json").exists());
 }
 
+fn run_interactive(env: &TestEnv, mock: &Mock, args: &[&str], answers: &str) -> String {
+    let claude = script(env.root(), "claude-mock", MOCK_CLAUDE);
+    let output = run_with_stdin(
+        env.command()
+            .args(args)
+            .env("DISCLAUDE_CLAUDE_BIN", claude)
+            .env("MOCK_STATE", &mock.state)
+            .env("DISCLAUDE_ASSUME_TTY", "1"),
+        answers,
+    );
+    let text = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(
+        output.status.success(),
+        "{args:?} failed:\n{text}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    text
+}
+
 #[cfg(target_os = "linux")]
 #[test]
-fn linux_autostart_writes_a_user_unit_or_uses_the_packaged_one() {
+fn setup_adds_the_app_entry_and_asks_for_autostart_and_session_names_once() {
     let env = TestEnv::new();
     let mock = Mock::new(&env);
-    let systemctl = script(env.root(), "systemctl-mock", MOCK_SYSTEMCTL);
-    let unit = env.home().join(".config/systemd/user/disclaude.service");
-    let package_unit = env.root().join("package/disclaude.service");
-    let with_systemd = |args: &[&str]| {
-        let output = env
-            .command()
-            .args(args)
-            .env("DISCLAUDE_SYSTEMCTL", &systemctl)
-            .env("DISCLAUDE_PACKAGE_UNIT", &package_unit)
-            .env("MOCK_STATE", &mock.state)
-            .env("MOCK_DISCLAUDE", common::BIN)
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&output.stdout).to_string();
-        assert!(
-            output.status.success(),
-            "{text}{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        text
-    };
+    let autostart = env.home().join(".config/autostart/disclaude.desktop");
+    let app = env.home().join(".local/share/applications/disclaude.desktop");
+    let icon = env
+        .home()
+        .join(".local/share/icons/hicolor/512x512/apps/disclaude.png");
 
-    with_systemd(&["setup", "--no-plugin"]);
-    let text = std::fs::read_to_string(&unit).unwrap();
-    assert!(text.contains(&format!(
-        "ExecStart=\"{}\" daemon",
-        std::fs::canonicalize(common::BIN).unwrap().display()
-    )));
-    assert!(
-        mock.calls("systemctl")
-            .contains(&"--user enable disclaude.service".to_string())
-    );
+    let output = run_interactive(&env, &mock, &["setup", "--no-plugin"], "y\nn\n");
+    assert_eq!(output.matches("[y/N]").count(), 2, "{output}");
+    let text = std::fs::read_to_string(&autostart).unwrap();
+    assert!(text.contains("\" start"), "{text}");
+    assert!(std::fs::read_to_string(&app).unwrap().contains("\" app"));
+    assert!(std::fs::read(&icon).unwrap().starts_with(b"\x89PNG"));
+    let config: Value =
+        serde_json::from_str(&std::fs::read_to_string(env.paths().config_file()).unwrap()).unwrap();
+    assert_eq!(config["presence"]["sessionNames"], "off");
     Daemon::attach(env.paths());
 
-    std::fs::create_dir_all(package_unit.parent().unwrap()).unwrap();
-    std::fs::write(&package_unit, "[Service]\nExecStart=/usr/bin/disclaude daemon\n").unwrap();
-    let output = with_systemd(&["setup", "--no-plugin"]);
-    assert!(!unit.exists(), "{output}");
-
-    std::fs::remove_file(&package_unit).unwrap();
-    with_systemd(&["setup", "--no-plugin"]);
-    with_systemd(&["uninstall", "--keep-plugin"]);
-    assert!(!unit.exists());
+    let output = run_interactive(&env, &mock, &["setup", "--no-plugin"], "");
     assert!(
-        mock.calls("systemctl")
-            .contains(&"--user disable --now disclaude.service".to_string())
+        !output.contains("[y/N]"),
+        "a second setup must not ask again:\n{output}"
     );
-    std::thread::sleep(Duration::from_millis(100));
+    assert!(autostart.exists());
+
+    let output = env.command().args(["autostart", "off"]).output().unwrap();
+    assert!(output.status.success());
+    assert!(!autostart.exists());
+    run_interactive(&env, &mock, &["setup", "--no-plugin", "--session-names"], "");
+    assert!(!autostart.exists(), "an answered question stays answered");
+    let config: Value =
+        serde_json::from_str(&std::fs::read_to_string(env.paths().config_file()).unwrap()).unwrap();
+    assert_eq!(config["presence"]["sessionNames"], "title+project");
+
+    run(&env, &mock, &["uninstall", "--keep-plugin"]);
+    assert!(!app.exists() && !icon.exists() && !autostart.exists());
     assert!(!disclaude::daemon::instance::is_running(&env.paths()));
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn linux_without_systemd_falls_back_to_xdg_autostart_and_doctor_reports_dead_paths() {
+fn setup_without_a_terminal_does_not_ask_and_leaves_autostart_off() {
     let env = TestEnv::new();
     let mock = Mock::new(&env);
-    run(&env, &mock, &["setup", "--no-plugin"]);
+    let output = run(&env, &mock, &["setup", "--no-plugin"]);
+    assert!(!output.contains("[y/N]"), "{output}");
+    assert!(output.contains("does not start at login"), "{output}");
+    assert!(!env.home().join(".config/autostart/disclaude.desktop").exists());
+    run(&env, &mock, &["uninstall", "--keep-plugin"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_removes_the_old_systemd_service_in_every_state() {
+    for (case, (user_unit, wants_link, package_unit)) in [
+        (true, true, false),
+        (false, true, false),
+        (false, true, true),
+        (false, false, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let env = TestEnv::new();
+        let mock = Mock::new(&env);
+        let systemctl = script(env.root(), "systemctl-mock", MOCK_SYSTEMCTL);
+        let user = env.home().join(".config/systemd/user");
+        let wants = user.join("default.target.wants/disclaude.service");
+        let unit = user.join("disclaude.service");
+        let package = env.root().join("package/disclaude.service");
+        std::fs::create_dir_all(wants.parent().unwrap()).unwrap();
+        if user_unit {
+            std::fs::write(&unit, "[Service]\nExecStart=/old/disclaude daemon\n").unwrap();
+        }
+        if package_unit {
+            std::fs::create_dir_all(package.parent().unwrap()).unwrap();
+            std::fs::write(&package, "[Service]\n").unwrap();
+        }
+        if wants_link {
+            let target = if user_unit { unit.clone() } else { package.clone() };
+            std::os::unix::fs::symlink(&target, &wants).unwrap();
+        }
+        let claude = script(env.root(), "claude-mock", MOCK_CLAUDE);
+        let output = env
+            .command()
+            .args(["setup", "--no-plugin", "--no-autostart"])
+            .env("DISCLAUDE_CLAUDE_BIN", claude)
+            .env("DISCLAUDE_SYSTEMCTL", &systemctl)
+            .env("DISCLAUDE_PACKAGE_UNIT", &package)
+            .env("MOCK_STATE", &mock.state)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "case {case}: {text}");
+        assert!(unit.symlink_metadata().is_err(), "case {case}: unit left: {text}");
+        assert!(
+            wants.symlink_metadata().is_err(),
+            "case {case}: link left: {text}"
+        );
+        let calls = mock.calls("systemctl");
+        let migrated = user_unit || wants_link || package_unit;
+        assert_eq!(
+            calls.contains(&"--user disable --now disclaude.service".to_string()),
+            migrated,
+            "case {case}: {calls:?}"
+        );
+        Daemon::attach(env.paths());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_reports_a_dead_autostart_path_and_setup_repairs_it() {
+    let env = TestEnv::new();
+    let mock = Mock::new(&env);
+    run(&env, &mock, &["setup", "--no-plugin", "--autostart"]);
     let desktop = env.home().join(".config/autostart/disclaude.desktop");
     let text = std::fs::read_to_string(&desktop).unwrap();
     assert!(text.contains("Exec=\""), "{text}");
@@ -261,6 +330,40 @@ fn linux_without_systemd_falls_back_to_xdg_autostart_and_doctor_reports_dead_pat
     assert!(!std::fs::read_to_string(&desktop).unwrap().contains("/gone"));
     run(&env, &mock, &["uninstall", "--keep-plugin"]);
     assert!(!desktop.exists());
+}
+
+#[test]
+fn quit_keeps_disclaude_closed_until_it_is_started_again() {
+    let env = TestEnv::new();
+    let start = env.command().arg("start").output().unwrap();
+    assert!(
+        start.status.success(),
+        "{}",
+        String::from_utf8_lossy(&start.stderr)
+    );
+    let daemon = Daemon::attach(env.paths());
+
+    let quit = env.command().arg("quit").output().unwrap();
+    assert!(quit.status.success(), "{}", String::from_utf8_lossy(&quit.stderr));
+    assert!(daemon.wait_exit(Duration::from_secs(5)));
+    assert!(env.paths().quit_requested());
+
+    env.hook(&common::hook_payload("UserPromptSubmit", "q"));
+    run_with_stdin(env.command().arg("statusline"), r#"{"session_id":"q"}"#);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        !disclaude::daemon::instance::is_running(&env.paths()),
+        "hooks must not start a closed disclaude"
+    );
+    let lines = doctor_lines(&env, "closed by the user");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("  ok"), "{lines:?}");
+
+    assert!(env.command().arg("start").output().unwrap().status.success());
+    assert!(!env.paths().quit_requested());
+    let daemon = Daemon::attach(env.paths());
+    env.hook(&common::hook_payload("UserPromptSubmit", "q"));
+    daemon.wait_for("session after start", |s| s["sessionCount"] == 1);
 }
 
 #[test]
@@ -348,4 +451,17 @@ fn doctor_shows_the_daemon_error_once_when_a_socket_exists_but_discord_fails() {
     assert!(lines[0].contains("Discord is not reachable"), "{lines:?}");
     assert!(!lines[0].contains("no Discord socket found"), "{lines:?}");
     daemon.shutdown();
+}
+
+#[test]
+fn a_daemon_started_directly_after_quit_still_gets_events() {
+    let env = TestEnv::new();
+    env.paths().mark_quit().unwrap();
+    let daemon = env.start_daemon();
+    assert!(
+        !env.paths().quit_requested(),
+        "a running daemon means disclaude is open"
+    );
+    env.hook(&common::hook_payload("UserPromptSubmit", "d"));
+    daemon.wait_for("session from hook", |s| s["sessionCount"] == 1);
 }

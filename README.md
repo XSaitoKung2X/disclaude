@@ -15,7 +15,7 @@ Shows what Claude Code is doing as Discord Rich Presence.
 - **Local dashboard** with the same numbers and a settings editor.
 - **Runs everywhere:** Linux (Ubuntu, Debian, Fedora, Arch and others), macOS and Windows. One small binary, no runtime needed.
 - **Extensible:** the presence itself is a plugin, and external plugins in any language get events over JSON-RPC.
-- **Private by default:** prompts, code, file paths and project names never leave your machine.
+- **Private by default:** prompts, code and file paths never leave your machine. Session names (your `/rename` title or the project folder) reach Discord only if you turn them on.
 
 ## Install
 
@@ -36,9 +36,13 @@ Both scripts check the release checksums and install nothing if they do not matc
 Then run:
 
 ```sh
-disclaude setup              # Claude Code plugin, autostart, starts the daemon
+disclaude setup              # Claude Code plugin, app menu entry, starts disclaude
 disclaude setup --statusline # optional: also read plan limits and context usage
 ```
+
+`setup` asks whether disclaude should start at login and whether Discord may show session names. Both are off unless you say yes, and both can be switched in the dashboard later.
+
+After that you use disclaude like an app: open it from your app menu (Start menu on Windows, `~/Applications` on macOS). That starts it and opens the dashboard. **Quit disclaude** in the dashboard closes it, and it stays closed until you open it again. Without activity for 10 minutes Discord shows you as idle.
 
 `setup` installs the Claude Code plugin with the `claude` CLI. Without it, run `/plugin marketplace add XSaitoKung2X/disclaude` and `/plugin install disclaude@disclaude` inside Claude Code.
 
@@ -48,11 +52,13 @@ Discord needs an application ID once. [docs/discord.md](docs/discord.md) shows h
 
 | Command | What it does |
 |---|---|
-| `disclaude setup` | Installs the Claude Code plugin and autostart, starts the daemon. `--statusline`, `--no-autostart`, `--no-plugin` |
-| `disclaude uninstall` | Stops the daemon, removes autostart and the plugin, restores your old statusline |
+| `disclaude setup` | Installs the Claude Code plugin and the app menu entry, starts disclaude. `--statusline`, `--autostart`/`--no-autostart`, `--session-names`/`--no-session-names`, `--no-plugin` |
+| `disclaude uninstall` | Closes disclaude, removes the app menu entry, autostart and the plugin, restores your old statusline |
 | `disclaude status` | Shows what the daemon sees right now (`--json` for the raw snapshot) |
 | `disclaude dashboard` | Opens the local dashboard (`--print` prints the one-time link) |
 | `disclaude doctor` | Checks the installation and explains problems |
+| `disclaude app`, `start`, `quit` | What the app menu entry, the login start and the Quit button do |
+| `disclaude autostart on\|off\|status` | Same as the switch in the dashboard |
 | `disclaude daemon` | Runs the daemon in the foreground |
 | `disclaude schema` | Prints the JSON schema of `config.json` |
 

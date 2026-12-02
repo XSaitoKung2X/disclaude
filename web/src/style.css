@@ -95,6 +95,13 @@ nav a:hover {
   font-size: 0.85rem;
 }
 
+.closed {
+  margin: 64px 0;
+  color: var(--muted);
+  font-size: 1.2rem;
+  text-align: center;
+}
+
 main {
   max-width: 1080px;
   margin: 0 auto;

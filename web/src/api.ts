@@ -1,4 +1,4 @@
-import type { ConfigResponse, EditableConfig, Snapshot } from "./types.ts";
+import type { AutostartState, ConfigResponse, EditableConfig, Snapshot } from "./types.ts";
 
 export class SessionExpired extends Error {}
 
@@ -23,12 +23,23 @@ export const fetchSnapshot = () => request<Snapshot>("/api/snapshot");
 
 export const fetchConfig = () => request<ConfigResponse>("/api/config");
 
-export async function saveConfig(config: EditableConfig): Promise<EditableConfig> {
+async function write<T>(path: string, method: "PUT" | "POST", body: unknown): Promise<T> {
   const { token } = await request<{ token: string }>("/api/csrf");
-  const result = await request<{ editable: EditableConfig }>("/api/config", {
-    method: "PUT",
+  return request<T>(path, {
+    method,
     headers: { "Content-Type": "application/json", "X-Disclaude-CSRF": token },
-    body: JSON.stringify(config),
+    body: JSON.stringify(body),
   });
+}
+
+export async function saveConfig(config: EditableConfig): Promise<EditableConfig> {
+  const result = await write<{ editable: EditableConfig }>("/api/config", "PUT", config);
   return result.editable;
 }
+
+export const fetchAutostart = () => request<AutostartState>("/api/autostart");
+
+export const setAutostart = (enabled: boolean) =>
+  write<AutostartState>("/api/autostart", "PUT", { enabled });
+
+export const quitApp = () => write<unknown>("/api/quit", "POST", {});

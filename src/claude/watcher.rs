@@ -7,6 +7,7 @@ use notify::{RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
 use crate::claude::transcript::{Entry, TranscriptReader, identify};
+use crate::core::names::{Names, clean, project_name};
 use crate::core::time::{local_date_of_ms, local_midnight_ms, now_ms, system_time_ms};
 use crate::daemon::Shared;
 
@@ -152,6 +153,8 @@ fn process(
     let recent = now.saturating_sub(mtime) < config.states.remove_after_secs * 1000;
     let mut model = None;
     let mut interrupt = None;
+    let mut names = Names::default();
+    let home = crate::core::paths::home_dir();
     {
         let mut store = shared.store();
         for entry in &entries {
@@ -161,6 +164,8 @@ fn process(
                     ts,
                     model: m,
                     usage,
+                    cwd,
+                    branch,
                 } => {
                     if let Some(usage) = usage {
                         store.record_usage(now, *ts, key, *usage);
@@ -168,13 +173,33 @@ fn process(
                     if !id.subagent && m.is_some() {
                         model = m.clone();
                     }
+                    if !id.subagent {
+                        if let Some(cwd) = cwd {
+                            names.project = project_name(cwd, home.as_deref()).or(names.project);
+                        }
+                        if let Some(branch) = branch {
+                            names.branch = clean(branch).or(names.branch);
+                        }
+                    }
                 }
+                Entry::Title { custom, text } if !id.subagent => {
+                    let target = if *custom {
+                        &mut names.title
+                    } else {
+                        &mut names.ai_title
+                    };
+                    *target = clean(text).or(target.take());
+                }
+                Entry::Title { .. } => {}
                 Entry::Interrupt { ts } if !id.subagent => interrupt = Some(*ts),
                 Entry::Interrupt { .. } => {}
             }
         }
         if recent && (!entries.is_empty() || store.has_session(&id.session_id)) {
             store.apply_transcript_activity(&id.session_id, mtime, model.as_deref(), interrupt);
+        }
+        if !names.is_empty() {
+            store.apply_transcript_names(&id.session_id, &names);
         }
     }
     shared.mark_dirty();

@@ -1,3 +1,5 @@
+import type { SessionNamesView } from "./types.ts";
+
 export function compactNumber(n: number): string {
   if (n < 1_000) return String(n);
   const [value, unit] =
@@ -34,4 +36,11 @@ export function resetTime(value: number | string | undefined): string | null {
 
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+/** The name the dashboard shows for a session: always local, independent of the Discord setting. */
+export function sessionLabel(names: SessionNamesView | undefined): string | null {
+  const base = names?.title || names?.aiTitle || names?.project;
+  if (!base) return null;
+  return names?.branch ? `${base} (${names.branch})` : base;
 }

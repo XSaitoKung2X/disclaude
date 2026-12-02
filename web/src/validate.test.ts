@@ -11,6 +11,8 @@ function config(): EditableConfig {
       showTokens: true,
       showModel: true,
       showRateLimits: false,
+      sessionNames: "off",
+      animated: false,
       labels: {},
       images: {},
     },
@@ -43,6 +45,14 @@ describe("validate", () => {
       "presence.rotationSecs",
       "states.removeAfterSecs",
     ]);
+  });
+
+  it("accepts only the known session name modes", () => {
+    const c = config();
+    c.presence.sessionNames = "title+project";
+    expect(validate(c)["presence.sessionNames"]).toBeUndefined();
+    (c.presence as { sessionNames: string }).sessionNames = "everything";
+    expect(validate(c)["presence.sessionNames"]).toContain("title+project");
   });
 
   it("rejects unknown activities in the tool map", () => {

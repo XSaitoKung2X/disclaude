@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compactNumber, duration, escapeHtml, percent } from "./format.ts";
+import { compactNumber, duration, escapeHtml, percent, sessionLabel } from "./format.ts";
 
 describe("format", () => {
   it("compacts numbers", () => {
@@ -23,5 +23,14 @@ describe("format", () => {
 
   it("escapes html", () => {
     expect(escapeHtml(`<img src=x onerror="a">`)).not.toContain("<");
+  });
+});
+
+describe("sessionLabel", () => {
+  it("prefers the /rename title, then the generated title, then the folder", () => {
+    expect(sessionLabel(undefined)).toBeNull();
+    expect(sessionLabel({ project: "api" })).toBe("api");
+    expect(sessionLabel({ aiTitle: "Fix login", project: "api" })).toBe("Fix login");
+    expect(sessionLabel({ title: "Release", aiTitle: "x", branch: "main" })).toBe("Release (main)");
   });
 });

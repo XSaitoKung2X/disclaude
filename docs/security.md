@@ -7,7 +7,7 @@ The daemon listens on `127.0.0.1` only (port 47821 or a free one).
 - Every request must have a `Host` header of `127.0.0.1:<port>` or `localhost:<port>`. This blocks DNS rebinding.
 - `/v1/*` is for the hook, the statusline and the CLI. It needs `Authorization: Bearer <token>`, refuses requests with an `Origin` header, accepts only `application/json` bodies up to 16 KB and validates them.
 - The dashboard signs in with a one-time code from `disclaude dashboard`. The code is valid for 60 seconds and works once. It is exchanged for a cookie (HttpOnly, SameSite=Strict, only for `/api`).
-- Changing settings from the dashboard also needs a CSRF token in the `X-Disclaude-CSRF` header and an `Origin` that matches the `Host` of the same request exactly. Pages on other ports or sites cannot pass this, and the server sends no CORS headers.
+- Changing settings, switching autostart and quitting from the dashboard also need a CSRF token in the `X-Disclaude-CSRF` header and an `Origin` that matches the `Host` of the same request exactly. Pages on other ports or sites cannot pass this, and the server sends no CORS headers. The autostart switch only takes `{"enabled": true|false}` and always points the login entry at the running binary, never at a path or command from the request.
 - Responses carry a strict Content Security Policy, `X-Frame-Options: DENY` and `Cache-Control: no-store`.
 
 ## Files

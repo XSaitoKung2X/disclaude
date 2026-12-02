@@ -3,6 +3,7 @@ pub mod config;
 pub mod event;
 pub mod fsutil;
 pub mod http_client;
+pub mod names;
 pub mod paths;
 pub mod session;
 pub mod snapshot;

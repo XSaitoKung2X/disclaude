@@ -1,4 +1,4 @@
-import { ACTIVITIES, type EditableConfig } from "./types.ts";
+import { ACTIVITIES, type EditableConfig, SESSION_NAMES } from "./types.ts";
 
 export type FieldErrors = Record<string, string>;
 
@@ -18,6 +18,12 @@ export function validate(config: EditableConfig): FieldErrors {
   if (presence.name != null) {
     const length = [...presence.name].length;
     if (length < 2 || length > 32) errors["presence.name"] = "must be 2 to 32 characters";
+  }
+  if (typeof presence.animated !== "boolean") {
+    errors["presence.animated"] = "must be true or false";
+  }
+  if (!SESSION_NAMES.includes(presence.sessionNames)) {
+    errors["presence.sessionNames"] = `must be one of ${SESSION_NAMES.join(", ")}`;
   }
   if (!between(presence.rotationSecs, 5, 3600)) {
     errors["presence.rotationSecs"] = "must be between 5 and 3600";

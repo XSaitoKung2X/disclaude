@@ -44,11 +44,11 @@ cargo test --release --test perf -- --ignored --test-threads=1 --nocapture
 | `src/server/` | local HTTP server, authentication, embedded dashboard |
 | `src/discord/` | Discord IPC client, socket discovery, presence plugin |
 | `src/plugin/` | `Plugin` trait and the JSON-RPC host for external plugins |
-| `src/setup/` | `setup` and `uninstall`: Claude Code plugin, statusline, autostart |
+| `src/setup/` | `setup` and `uninstall`: Claude Code plugin, statusline, app menu entry, autostart |
 | `src/cli/` | the commands |
 | `web/` | dashboard (TypeScript, Vite, Biome, Vitest) and the mascot renderer |
 | `integrations/claude-code-plugin/` | the Claude Code plugin with `hooks.json` |
-| `packaging/` | install scripts, systemd unit, AUR files, CI helpers |
+| `packaging/` | install scripts, Linux desktop entry, AUR files, CI helpers |
 | `tests/` | integration tests with a fake Discord server and a mocked `claude` CLI |
 
 ## Tests never touch your real setup

@@ -9,7 +9,8 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 cp "$bin_dir/disclaude" "$stage/disclaude"
 chmod 755 "$stage/disclaude"
-cp "$root/LICENSE" "$root/README.md" "$root/packaging/systemd/disclaude.service" "$stage/"
+cp "$root/LICENSE" "$root/README.md" "$root/packaging/linux/disclaude.desktop" "$stage/"
+cp "$root/assets/mascot/avatar/avatar-512.png" "$stage/disclaude.png"
 mkdir -p "$out"
-tar -czf "$out/disclaude-$target.tar.gz" -C "$stage" disclaude LICENSE README.md disclaude.service
+tar -czf "$out/disclaude-$target.tar.gz" -C "$stage" disclaude LICENSE README.md disclaude.desktop disclaude.png
 echo "$out/disclaude-$target.tar.gz"

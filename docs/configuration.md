@@ -53,6 +53,8 @@ The dashboard (`disclaude dashboard`, Settings) edits the `presence` and `states
 | `showTokens` | `true` | Show "1.2M tokens today" |
 | `showModel` | `true` | Show the model, for example "Opus 5.5" |
 | `showRateLimits` | `false` | Show "5h limit 40% · 7d limit 12%", needs the [statusline](statusline.md) |
+| `sessionNames` | `"off"` | Names of your sessions in Discord: `off`, `title` (only titles you set with `/rename`), `title+project` (the title, otherwise the project folder), `all` (also the title Claude Code generates and the Git branch). The dashboard switch sets `title+project`. Names are cleaned and cut at 32 characters |
+| `animated` | `false` | Use the animated GIFs from `assets/mascot/gif` in this repository (loaded from `raw.githubusercontent.com`) instead of the uploaded images. Whether Discord plays them depends on Discord, see [discord.md](discord.md#animated-mascot). Entries in `images` still win |
 | `labels` | | Text per activity, 2 to 64 characters |
 | `images` | | Image per activity: an asset key (`a-z`, `0-9`, `-`, `_`, up to 32) or an `https://` URL |
 

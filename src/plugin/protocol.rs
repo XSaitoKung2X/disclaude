@@ -9,6 +9,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub fn sanitized(snapshot: &Snapshot) -> Snapshot {
     let mut copy = snapshot.clone();
     copy.warnings.clear();
+    for session in &mut copy.sessions {
+        session.names = Default::default();
+    }
     copy
 }
 
@@ -84,6 +87,7 @@ mod tests {
             last_activity: 1,
             subagents: 0,
             model: None,
+            names: Default::default(),
         }
     }
 
@@ -118,5 +122,13 @@ mod tests {
             ..Default::default()
         };
         assert!(sanitized(&s).warnings.is_empty());
+        let mut named = session("a", Activity::Coding);
+        named.names.title = Some("Release".into());
+        let s = Snapshot {
+            sessions: vec![named],
+            ..Default::default()
+        };
+        assert!(sanitized(&s).sessions[0].names.is_empty());
+        assert!(!serde_json::to_string(&sanitized(&s)).unwrap().contains("Release"));
     }
 }

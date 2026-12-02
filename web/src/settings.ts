@@ -1,8 +1,27 @@
-import { fetchConfig, SessionExpired, saveConfig, ValidationFailed } from "./api.ts";
-import { ACTIVITIES, type Activity, DEFAULT_LABELS, type EditableConfig } from "./types.ts";
+import {
+  fetchAutostart,
+  fetchConfig,
+  SessionExpired,
+  saveConfig,
+  setAutostart,
+  ValidationFailed,
+} from "./api.ts";
+import {
+  ACTIVITIES,
+  type Activity,
+  DEFAULT_LABELS,
+  type EditableConfig,
+  type SessionNames,
+} from "./types.ts";
 import { validate } from "./validate.ts";
 
 type Field = HTMLInputElement | HTMLSelectElement;
+
+// The dashboard switch turns names on as "title+project" and keeps a finer choice from config.json.
+export function sessionNamesFor(shown: boolean, current: SessionNames): SessionNames {
+  if (!shown) return "off";
+  return current === "off" ? "title+project" : current;
+}
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -100,6 +119,8 @@ function collect(form: HTMLFormElement, base: EditableConfig): EditableConfig {
       showTokens: checked("presence.showTokens"),
       showModel: checked("presence.showModel"),
       showRateLimits: checked("presence.showRateLimits"),
+      animated: checked("presence.animated"),
+      sessionNames: sessionNamesFor(checked("presence.sessionNames"), base.presence.sessionNames),
       labels,
       images,
     },
@@ -170,6 +191,22 @@ function build(
         "presence.showRateLimits",
       ),
     ),
+    toggle(
+      "Animated mascot in Discord (if Discord plays GIFs)",
+      presence.animated,
+      "presence.animated",
+    ),
+    toggle(
+      "Show session names in Discord",
+      presence.sessionNames !== "off",
+      "presence.sessionNames",
+    ),
+    el(
+      "p",
+      { className: "hint" },
+      "Your /rename title, otherwise the project folder. Everyone who sees your Discord profile can read them. The dashboard always shows them.",
+    ),
+    el("small", { className: "error", dataset: { errorFor: "presence.sessionNames" } }),
   );
 
   const labels = el("fieldset", {}, el("legend", {}, "Texts and images per activity"));
@@ -254,7 +291,42 @@ function build(
     }
   });
 
-  root.replaceChildren(el("h1", {}, "Settings"), form);
+  root.replaceChildren(el("h1", {}, "Settings"), appSettings(onExpired), form);
+}
+
+function appSettings(onExpired: () => void): HTMLElement {
+  const input = el("input", { type: "checkbox", disabled: true });
+  const status = el("small", { className: "hint" });
+  const show = (enabled: boolean, description: string | null) => {
+    input.checked = enabled;
+    input.disabled = false;
+    status.textContent = description ?? "";
+  };
+  fetchAutostart()
+    .then((state) => show(state.enabled, state.description))
+    .catch((error) => {
+      if (error instanceof SessionExpired) onExpired();
+      status.textContent = "The autostart state could not be read.";
+    });
+  input.addEventListener("change", async () => {
+    const wanted = input.checked;
+    input.disabled = true;
+    try {
+      const state = await setAutostart(wanted);
+      show(state.enabled, state.description);
+    } catch (error) {
+      if (error instanceof SessionExpired) onExpired();
+      show(!wanted, null);
+      status.textContent = "Autostart could not be changed. Run `disclaude doctor` for details.";
+    }
+  });
+  return el(
+    "fieldset",
+    { className: "settings" },
+    el("legend", {}, "App"),
+    el("label", { className: "toggle" }, input, el("span", {}, "Start disclaude at login")),
+    status,
+  );
 }
 
 export async function mountSettings(root: HTMLElement, onExpired: () => void): Promise<void> {

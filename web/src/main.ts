@@ -1,5 +1,5 @@
 import "./style.css";
-import { fetchSnapshot, SessionExpired } from "./api.ts";
+import { fetchSnapshot, quitApp, SessionExpired } from "./api.ts";
 import { mascotSvg } from "./mascot.ts";
 import { renderOverview } from "./overview.ts";
 import { mountSettings } from "./settings.ts";
@@ -24,6 +24,35 @@ function expired(): void {
 }
 
 let settingsMounted = false;
+let closed = false;
+
+function showClosed(): void {
+  closed = true;
+  (document.querySelector("main") as HTMLElement).replaceChildren(
+    Object.assign(document.createElement("p"), {
+      className: "closed",
+      textContent: "disclaude is closed. Start it again from your app menu.",
+    }),
+  );
+  (document.getElementById("quit") as HTMLButtonElement).hidden = true;
+}
+
+(document.getElementById("quit") as HTMLButtonElement).addEventListener("click", async (event) => {
+  const button = event.currentTarget as HTMLButtonElement;
+  if (
+    !window.confirm("Quit disclaude? Discord stops showing your activity until you open it again.")
+  )
+    return;
+  button.disabled = true;
+  try {
+    await quitApp();
+    showClosed();
+  } catch (error) {
+    button.disabled = false;
+    if (error instanceof SessionExpired) expired();
+    else showBanner("disclaude could not be closed.");
+  }
+});
 
 function route(): void {
   const tab = location.hash === "#settings" ? "settings" : "overview";
@@ -39,6 +68,7 @@ function route(): void {
 }
 
 async function poll(): Promise<void> {
+  if (closed) return;
   try {
     const snapshot = await fetchSnapshot();
     showBanner(null);

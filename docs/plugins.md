@@ -79,7 +79,7 @@ Timestamps are milliseconds since the Unix epoch. Activities use the keys listed
 
 ### What plugins never get
 
-No prompts, tool input or output, paths or project names, because the daemon never has them. Daemon warnings, which can contain the Claude Code config path, are removed before a snapshot is sent.
+No prompts, tool input or output or paths, because the daemon never has them. No session names: the daemon removes them from every snapshot before it is sent. Daemon warnings, which can contain the Claude Code config path, are removed before a snapshot is sent.
 
 ## Limits
 

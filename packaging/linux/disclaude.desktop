@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=disclaude
+Comment=Discord Rich Presence for Claude Code
+Exec=disclaude app
+Icon=disclaude
+Terminal=false
+Categories=Utility;
+StartupNotify=false

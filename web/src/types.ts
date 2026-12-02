@@ -40,6 +40,15 @@ export interface SessionView {
   lastActivity: number;
   subagents: number;
   model: string | null;
+  names?: SessionNamesView;
+}
+
+/** Local only; the daemon removes them before a snapshot reaches external plugins. */
+export interface SessionNamesView {
+  title?: string | null;
+  aiTitle?: string | null;
+  project?: string | null;
+  branch?: string | null;
 }
 
 export interface Snapshot {
@@ -67,6 +76,9 @@ export interface Snapshot {
   warnings: { code: string; message: string }[];
 }
 
+export const SESSION_NAMES = ["off", "title", "title+project", "all"] as const;
+export type SessionNames = (typeof SESSION_NAMES)[number];
+
 export interface PresenceConfig {
   name: string | null;
   rotationSecs: number;
@@ -74,6 +86,8 @@ export interface PresenceConfig {
   showTokens: boolean;
   showModel: boolean;
   showRateLimits: boolean;
+  sessionNames: SessionNames;
+  animated: boolean;
   labels: Partial<Record<Activity, string>>;
   images: Partial<Record<Activity, string>>;
 }
@@ -99,4 +113,9 @@ export interface ConfigResponse {
     pluginCount: number;
     port: number;
   };
+}
+
+export interface AutostartState {
+  enabled: boolean;
+  description: string | null;
 }

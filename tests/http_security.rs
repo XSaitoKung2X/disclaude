@@ -364,3 +364,96 @@ fn dashboard_assets_are_served_with_a_strict_policy() {
     );
     assert_eq!(status, 404);
 }
+
+fn api(port: u16, method: &str, path: &str, headers: &str, content_type: &str, body: &str) -> (u16, String) {
+    raw_request(
+        port,
+        &format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    )
+}
+
+#[test]
+fn quit_and_autostart_need_a_dashboard_session_csrf_and_origin() {
+    let env = TestEnv::new();
+    let daemon = env.start_daemon();
+    let port = daemon.port();
+    let session = login(port, &daemon.token());
+    let token = csrf(port, &session);
+    let cookie = format!("Cookie: {}\r\n", session.cookie);
+    let csrf_header = format!("X-Disclaude-CSRF: {token}\r\n");
+    let origin = format!("Origin: http://127.0.0.1:{port}\r\n");
+    let json = "application/json";
+
+    for (path, method, body) in [
+        ("/api/quit", "POST", "{}"),
+        ("/api/autostart", "PUT", r#"{"enabled":true}"#),
+    ] {
+        assert_eq!(
+            api(port, method, path, "", json, body).0,
+            401,
+            "{path} without cookie"
+        );
+        assert_eq!(
+            api(port, method, path, &format!("{cookie}{origin}"), json, body).0,
+            403,
+            "{path} without csrf"
+        );
+        assert_eq!(
+            api(
+                port,
+                method,
+                path,
+                &format!("{cookie}{csrf_header}Origin: http://evil.test\r\n"),
+                json,
+                body
+            )
+            .0,
+            403,
+            "{path} with a foreign origin"
+        );
+        let all = format!("{cookie}{csrf_header}{origin}");
+        let status = api(
+            port,
+            method,
+            path,
+            &all,
+            "application/x-www-form-urlencoded",
+            "enabled=true",
+        )
+        .0;
+        assert!((400..500).contains(&status), "{path} as a form post: {status}");
+        let status = api(
+            port,
+            method,
+            path,
+            &all,
+            json,
+            r#"{"enabled":true,"command":"x"}"#,
+        )
+        .0;
+        assert!(
+            (400..500).contains(&status),
+            "{path} with an unknown field: {status}"
+        );
+    }
+    let (status, _) = raw_request(
+        port,
+        &format!(
+            "POST /v1/quit HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        ),
+    );
+    assert_eq!(status, 401, "/v1/quit without token");
+    assert!(disclaude::daemon::instance::is_running(&env.paths()));
+    assert!(!env.paths().quit_requested());
+
+    let all = format!("{cookie}{csrf_header}{origin}");
+    assert_eq!(api(port, "POST", "/api/quit", &all, json, "{}").0, 202);
+    assert!(
+        daemon.wait_exit(std::time::Duration::from_secs(5)),
+        "the daemon must exit after quit"
+    );
+    assert!(env.paths().quit_requested());
+}

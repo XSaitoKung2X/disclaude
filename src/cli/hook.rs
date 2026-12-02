@@ -37,7 +37,9 @@ fn forward(paths: &Paths, input: &[u8], ts: u64) -> Result<()> {
 
 pub fn deliver(paths: &Paths, path: &str, body: &str) -> Option<String> {
     if !instance::is_running(paths) {
-        let _ = spawn_detached_daemon();
+        if !paths.quit_requested() {
+            let _ = spawn_detached_daemon();
+        }
         return None;
     }
     let info = DaemonInfo::read(paths).ok()?;
@@ -53,12 +55,6 @@ pub fn deliver(paths: &Paths, path: &str, body: &str) -> Option<String> {
     .ok()
     .filter(|r| r.status / 100 == 2)
     .map(|r| r.body)
-}
-
-pub fn ensure_daemon(paths: &Paths) {
-    if !instance::is_running(paths) {
-        let _ = spawn_detached_daemon();
-    }
 }
 
 pub fn spawn_detached_daemon() -> Result<()> {

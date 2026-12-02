@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::activity::Activity;
 use crate::core::event::RateLimit;
+use crate::core::names::Names;
 use crate::core::usage::Usage;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -28,6 +29,9 @@ pub struct SessionView {
     pub last_activity: u64,
     pub subagents: usize,
     pub model: Option<String>,
+    /// Shown locally only; removed before the snapshot reaches external plugins.
+    #[serde(default, skip_serializing_if = "Names::is_empty")]
+    pub names: Names,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

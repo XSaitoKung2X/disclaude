@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use crate::core::activity::Activity;
 use crate::core::config::StatesConfig;
 use crate::core::event::{HookEvent, StatuslineEvent};
+use crate::core::names::Names;
 use crate::core::session::{Ev, Session, Timing};
 use crate::core::snapshot::{LimitsView, SessionView, Snapshot, Warning, pretty_model, short_session_id};
 use crate::core::time::local_date_of_ms;
@@ -21,6 +22,9 @@ pub struct Store {
     limits: Option<LimitsView>,
     last_model: Option<(u64, String)>,
     warnings: BTreeMap<String, String>,
+    /// Kept apart from sessions because a title can be read before the first hook of a session.
+    names: HashMap<String, Names>,
+    names_order: VecDeque<String>,
 }
 
 pub fn hook_to_ev(event: &HookEvent, states: &StatesConfig) -> Option<Ev> {
@@ -82,6 +86,30 @@ impl Store {
             self.end_session(&event.session_id, ts);
         }
         applied
+    }
+
+    /// Merges names read from a transcript. Transcripts are read in order, so a newer value
+    /// replaces an older one.
+    pub fn apply_transcript_names(&mut self, session_id: &str, update: &Names) {
+        if !self.names.contains_key(session_id) {
+            if self.names_order.len() >= MAX_SESSIONS
+                && let Some(oldest) = self.names_order.pop_front()
+            {
+                self.names.remove(&oldest);
+            }
+            self.names_order.push_back(session_id.to_string());
+        }
+        let names = self.names.entry(session_id.to_string()).or_default();
+        for (target, value) in [
+            (&mut names.title, &update.title),
+            (&mut names.ai_title, &update.ai_title),
+            (&mut names.project, &update.project),
+            (&mut names.branch, &update.branch),
+        ] {
+            if value.is_some() {
+                *target = value.clone();
+            }
+        }
     }
 
     pub fn apply_transcript_activity(
@@ -172,6 +200,7 @@ impl Store {
                 last_activity: s.last_activity,
                 subagents: s.subagent_count(),
                 model: s.model.as_deref().map(pretty_model),
+                names: self.names.get(&s.id).cloned().unwrap_or_default(),
             })
             .collect();
         sessions.sort_by_key(|s| std::cmp::Reverse(s.last_activity));
@@ -297,6 +326,35 @@ mod tests {
             store.snapshot(2_000, &timing()).activity,
             Some(Activity::WaitingApproval)
         );
+    }
+
+    #[test]
+    fn names_read_before_the_first_hook_are_kept_and_newer_ones_win() {
+        let states = StatesConfig::default();
+        let mut store = Store::default();
+        let early = Names {
+            ai_title: Some("Fix login".into()),
+            project: Some("api".into()),
+            ..Default::default()
+        };
+        store.apply_transcript_names("a", &early);
+        store.apply_hook(&hook("UserPromptSubmit", "a", 1_000), &states, 1_000);
+        store.apply_transcript_names(
+            "a",
+            &Names {
+                title: Some("Release".into()),
+                project: Some("web".into()),
+                ..Default::default()
+            },
+        );
+        let names = &store.snapshot(2_000, &timing()).sessions[0].names;
+        assert_eq!(names.title.as_deref(), Some("Release"));
+        assert_eq!(names.ai_title.as_deref(), Some("Fix login"));
+        assert_eq!(names.project.as_deref(), Some("web"));
+        for i in 0..MAX_SESSIONS + 10 {
+            store.apply_transcript_names(&format!("s{i}"), &early);
+        }
+        assert!(store.names.len() <= MAX_SESSIONS);
     }
 
     #[test]

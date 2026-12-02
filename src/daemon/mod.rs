@@ -137,6 +137,8 @@ pub struct RunOptions {
 pub fn run(options: RunOptions) -> Result<()> {
     let paths = options.paths;
     let lock = InstanceLock::acquire(&paths)?;
+    // A running daemon means disclaude is open, however it was started.
+    paths.clear_quit();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
