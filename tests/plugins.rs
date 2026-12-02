@@ -56,6 +56,18 @@ fn wait_until(what: &str, mut check: impl FnMut() -> bool) {
     }
 }
 
+fn wait_for_line(out: &PathBuf, what: &str, check: impl Fn(&str) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !read_lines(out).iter().any(|l| check(l)) {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}, the plugin wrote:\n{}",
+            read_lines(out).join("\n")
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn external_plugin_gets_initialize_events_and_snapshot() {
     let (env, out) = plugin_env("echo");
@@ -86,8 +98,10 @@ fn external_plugin_gets_initialize_events_and_snapshot() {
     wait_until("snapshot reply", || {
         read_lines(&out).iter().any(|l| l.contains("\"id\":\"q1\""))
     });
-    assert!(read_lines(&out).iter().any(|l| l.contains("session.updated")));
-    assert!(read_lines(&out).iter().any(|l| l.contains("metrics.updated")));
+    // The host sends these right after state.changed, but the plugin writes each line on its own,
+    // so the file can lag behind the line the test waited for.
+    wait_for_line(&out, "session.updated", |l| l.contains("session.updated"));
+    wait_for_line(&out, "metrics.updated", |l| l.contains("metrics.updated"));
     daemon.shutdown();
     wait_until("shutdown notification", || {
         read_lines(&out).iter().any(|l| l.contains("\"shutdown\""))
