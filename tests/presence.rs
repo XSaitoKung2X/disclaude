@@ -56,7 +56,7 @@ impl FakeDiscord {
             .build()
             .unwrap();
         let endpoint = if cfg!(windows) {
-            format!(r"\\.\pipe\disclaude-test-{}-0", std::process::id())
+            format!(r"\\.\pipe\{}0", pipe_prefix(env))
         } else {
             env.root().join("ipc").join("discord-ipc-0").display().to_string()
         };
@@ -140,14 +140,21 @@ impl FakeDiscord {
     }
 }
 
+/// Tests in this file run in parallel in one process, so the pipe name also carries the name of the
+/// test's temporary directory. Otherwise two fake Discords collide and daemons talk to the wrong one.
+fn pipe_prefix(env: &TestEnv) -> String {
+    format!(
+        "disclaude-test-{}-{}-",
+        std::process::id(),
+        env.root().file_name().unwrap().to_string_lossy()
+    )
+}
+
 fn start_daemon(env: &TestEnv) -> common::Daemon {
     let child = env
         .command()
         .env("DISCLAUDE_DISCORD_IPC_DIR", env.root().join("ipc"))
-        .env(
-            "DISCLAUDE_DISCORD_PIPE_PREFIX",
-            format!("disclaude-test-{}-", std::process::id()),
-        )
+        .env("DISCLAUDE_DISCORD_PIPE_PREFIX", pipe_prefix(env))
         .env("DISCLAUDE_PRESENCE_MIN_INTERVAL_MS", "400")
         .env("DISCLAUDE_PRESENCE_CLEAR_GRACE_MS", "1000")
         .env("DISCLAUDE_PRESENCE_HEARTBEAT_MS", "500")
