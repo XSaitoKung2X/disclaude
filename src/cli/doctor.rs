@@ -6,7 +6,9 @@ use crate::core::config::Config;
 use crate::core::paths::{Paths, default_claude_config_dir};
 use crate::core::time::now_ms;
 use crate::discord::discovery;
-use crate::setup::{autostart, claude_plugin, current_exe, duplicate_hooks, settings, statusline};
+use crate::setup::{
+    autostart, claude_plugin, current_exe, duplicate_hooks, settings, simplify_verbatim, statusline,
+};
 
 const NO_STATUSLINE_AFTER_MS: u64 = 10 * 60 * 1000;
 
@@ -39,7 +41,7 @@ pub fn run(paths: &Paths) -> ExitCode {
     let exe = current_exe().ok();
     match claude_plugin::find_on_path("disclaude") {
         Some(found) => {
-            let found = found.canonicalize().unwrap_or(found);
+            let found = found.canonicalize().map(simplify_verbatim).unwrap_or(found);
             if exe.as_deref().is_some_and(|e| e != found) {
                 r.warn(format!(
                     "`disclaude` on PATH is {}, not this binary. The hooks use the one on PATH.",
@@ -164,7 +166,8 @@ fn check_discord(r: &mut Report, config: Option<&Config>, unreachable: Option<St
             r.fail("discord.clientId is not set in config.json (see docs/discord.md)");
         }
     }
-    if cfg!(windows) {
+    #[cfg(windows)]
+    {
         let found = discovery::windows_pipe_candidates(discovery::process_env)
             .into_iter()
             .any(|pipe| Path::new(&pipe).exists());
@@ -175,7 +178,6 @@ fn check_discord(r: &mut Report, config: Option<&Config>, unreachable: Option<St
         } else {
             r.warn("no Discord pipe found. Is the Discord desktop app running?");
         }
-        return;
     }
     #[cfg(unix)]
     match discovery::usable_unix_sockets(discovery::process_env).first() {

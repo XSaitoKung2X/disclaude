@@ -51,7 +51,24 @@ fn warn(text: impl AsRef<str>) {
 
 pub fn current_exe() -> Result<PathBuf> {
     let exe = std::env::current_exe().context("cannot determine the path of this binary")?;
-    Ok(exe.canonicalize().unwrap_or(exe))
+    Ok(exe.canonicalize().map(simplify_verbatim).unwrap_or(exe))
+}
+
+/// `canonicalize` on Windows returns `\\?\C:\…` paths, which do not belong in registry values or settings.
+pub fn simplify_verbatim(path: PathBuf) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = text
+        .strip_prefix(r"\\?\")
+        .filter(|r| r.as_bytes().get(1) == Some(&b':'))
+    {
+        PathBuf::from(rest)
+    } else {
+        path
+    }
 }
 
 pub fn setup(paths: &Paths, args: &SetupArgs) -> Result<()> {
@@ -269,4 +286,21 @@ pub fn duplicate_hooks(claude_dir: &Path) -> Vec<String> {
                 })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_the_verbatim_prefix_of_drive_and_unc_paths() {
+        let simple = |p: &str| simplify_verbatim(PathBuf::from(p)).to_str().unwrap().to_string();
+        assert_eq!(
+            simple(r"\\?\C:\Program Dir\disclaude.exe"),
+            r"C:\Program Dir\disclaude.exe"
+        );
+        assert_eq!(simple(r"\\?\UNC\server\share\d.exe"), r"\\server\share\d.exe");
+        assert_eq!(simple(r"\\?\Volume{x}\d.exe"), r"\\?\Volume{x}\d.exe");
+        assert_eq!(simple("/usr/bin/disclaude"), "/usr/bin/disclaude");
+    }
 }

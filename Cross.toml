@@ -1,0 +1,7 @@
+# cross 0.2.5 ships images with an old glibc. Build scripts linked against the current Rust std
+# need gettid@GLIBC_2.30, so use the newer images from cross main, pinned by digest.
+[target.x86_64-unknown-linux-musl]
+image = "ghcr.io/cross-rs/x86_64-unknown-linux-musl:main@sha256:793f4e51a12e5cf2513000b16c39c0665cc9c1db23d82ddf2e4cf3e6a3a86376"
+
+[target.aarch64-unknown-linux-musl]
+image = "ghcr.io/cross-rs/aarch64-unknown-linux-musl:main@sha256:f5078e4b9f09da5db33152452498b44a25623a2fa756a91ada0a739466226e69"
